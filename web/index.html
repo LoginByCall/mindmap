@@ -54,6 +54,7 @@
   .mm-cb { cursor: pointer; user-select: none; }
   .mm-drop { position: fixed; display: none; pointer-events: none; z-index: 6; border: 2px solid #4e79a7; border-radius: 3px; }
   .mm-drop.before, .mm-drop.after { border-width: 2px 0 0; border-radius: 0; }
+  .mm-drop.vertical.before, .mm-drop.vertical.after { border-width: 0 0 0 2px; }
   .mm-ghost { position: fixed; pointer-events: none; z-index: 7; padding: 2px 8px; font: 13px sans-serif; color: var(--fg);
               background: var(--bg); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 2px 8px #0003; white-space: nowrap; }
   body.dragging, body.dragging * { cursor: grabbing !important; }
@@ -95,6 +96,7 @@
   <span class="sep"></span>
   <button data-cmd="toggleSrc" id="srcBtn" title="Ctrl+E">Исходник</button>
   <button data-cmd="fit" title="Ctrl+0">Вписать</button>
+  <button data-cmd="orientation" id="orientationBtn">Вертикально</button>
   <button data-cmd="undo" title="Ctrl+Z">↶</button>
   <button data-cmd="redo" title="Ctrl+Y">↷</button>
   <button data-cmd="help" id="helpBtn" title="Справка (F1)">?</button>

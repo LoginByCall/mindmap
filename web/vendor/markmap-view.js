@@ -339,6 +339,7 @@
     zoom: true,
     pan: true,
     toggleRecursively: false,
+    vertical: false,
     color: (node) => {
       var _a;
       return defaultColorFn(`${((_a = node.state) == null ? void 0 : _a.path) || ""}`);
@@ -930,7 +931,6 @@
   const SELECTOR_NODE = "g.markmap-node";
   const SELECTOR_LINK = "path.markmap-link";
   const SELECTOR_HIGHLIGHT = "g.markmap-highlight";
-  const linkShape = d32.linkHorizontal();
   function minBy(numbers, by) {
     const index = d32.minIndex(numbers, by);
     return numbers[index];
@@ -1069,13 +1069,14 @@
         const newSize = [el.scrollWidth, el.scrollHeight];
         d.state.size = newSize;
       });
-      const { lineWidth, paddingX, spacingHorizontal, spacingVertical } = this.options;
+      const { lineWidth, paddingX, spacingHorizontal, spacingVertical, vertical } = this.options;
       const layout = flextree({}).children((d) => {
         var _a;
         if (!((_a = d.payload) == null ? void 0 : _a.fold)) return d.children;
       }).nodeSize((node) => {
         const [width, height] = node.data.state.size;
-        return [height, width + (width ? paddingX * 2 : 0) + spacingHorizontal];
+        return vertical ? [width + (width ? paddingX * 2 : 0), height + spacingHorizontal]
+          : [height, width + (width ? paddingX * 2 : 0) + spacingHorizontal];
       }).spacing((a, b) => {
         return (a.parent === b.parent ? spacingVertical : spacingVertical * 2) + lineWidth(a.data);
       });
@@ -1084,7 +1085,12 @@
       const fnodes = tree.descendants();
       fnodes.forEach((fnode) => {
         const node = fnode.data;
-        node.state.rect = {
+        node.state.rect = vertical ? {
+          x: fnode.x - fnode.xSize / 2,
+          y: fnode.y,
+          width: fnode.xSize,
+          height: fnode.ySize - spacingHorizontal
+        } : {
           x: fnode.y,
           y: fnode.x - fnode.xSize / 2,
           width: fnode.ySize - spacingHorizontal,
@@ -1145,7 +1151,8 @@
       return rect;
     }
     async renderData(originData) {
-      const { paddingX, autoFit, color, maxWidth, lineWidth } = this.options;
+      const { paddingX, autoFit, color, maxWidth, lineWidth, vertical } = this.options;
+      const linkShape = vertical ? d32.linkVertical() : d32.linkHorizontal();
       const rootNode = this.state.data;
       if (!rootNode) return;
       const nodeMap = {};
@@ -1245,10 +1252,8 @@
       const mmPathExit = mmPath.exit();
       const mmPathEnter = mmPath.enter().insert("path", "g").attr("class", "markmap-link").attr("data-depth", (d) => d.target.state.depth).attr("data-path", (d) => d.target.state.path).attr("d", (d) => {
         const originRect = getOriginSourceRect(d.target);
-        const pathOrigin = [
-          originRect.x + originRect.width,
-          originRect.y + originRect.height
-        ];
+        const pathOrigin = vertical ? [originRect.x + originRect.width / 2, originRect.y + originRect.height]
+          : [originRect.x + originRect.width, originRect.y + originRect.height];
         return linkShape({ source: pathOrigin, target: pathOrigin });
       }).attr("stroke-width", 0);
       const mmPathMerge = mmPathEnter.merge(mmPath);
@@ -1262,11 +1267,14 @@
       this.transition(highlightNodes).attr("x", (d) => d.x).attr("y", (d) => d.y).attr("width", (d) => d.width).attr("height", (d) => d.height);
       mmGEnter.attr("transform", (d) => {
         const originRect = getOriginSourceRect(d);
-        return `translate(${originRect.x + originRect.width - d.state.rect.width},${originRect.y + originRect.height - d.state.rect.height})`;
+        const originX = vertical ? originRect.x + (originRect.width - d.state.rect.width) / 2
+          : originRect.x + originRect.width - d.state.rect.width;
+        return `translate(${originX},${originRect.y + originRect.height - d.state.rect.height})`;
       });
       this.transition(mmGExit).attr("transform", (d) => {
         const targetRect = getOriginTargetRect(d);
-        const targetX = targetRect.x + targetRect.width - d.state.rect.width;
+        const targetX = vertical ? targetRect.x + (targetRect.width - d.state.rect.width) / 2
+          : targetRect.x + targetRect.width - d.state.rect.width;
         const targetY = targetRect.y + targetRect.height - d.state.rect.height;
         return `translate(${targetX},${targetY})`;
       }).remove();
@@ -1285,27 +1293,31 @@
         childSelector("circle")
       );
       this.transition(mmCircleExit).attr("r", 0).attr("stroke-width", 0);
-      mmCircleMerge.attr("cx", (d) => d.state.rect.width).attr("cy", (d) => d.state.rect.height + lineWidth(d) / 2);
+      mmCircleMerge.attr("cx", (d) => vertical ? d.state.rect.width / 2 : d.state.rect.width).attr("cy", (d) => d.state.rect.height + lineWidth(d) / 2);
       this.transition(mmCircleMerge).attr("r", 6).attr("stroke-width", "1.5");
       this.transition(mmFoExit).style("opacity", 0);
       mmFoMerge.attr("width", (d) => Math.max(0, d.state.rect.width - paddingX * 2)).attr("height", (d) => d.state.rect.height);
       this.transition(mmFoMerge).style("opacity", 1);
       this.transition(mmPathExit).attr("d", (d) => {
         const targetRect = getOriginTargetRect(d.target);
-        const pathTarget = [
-          targetRect.x + targetRect.width,
-          targetRect.y + targetRect.height + lineWidth(d.target) / 2
-        ];
+        const pathTarget = vertical ? [targetRect.x + targetRect.width / 2, targetRect.y + targetRect.height]
+          : [targetRect.x + targetRect.width, targetRect.y + targetRect.height + lineWidth(d.target) / 2];
         return linkShape({ source: pathTarget, target: pathTarget });
       }).attr("stroke-width", 0).remove();
       this.transition(mmPathMerge).attr("stroke", (d) => color(d.target)).attr("stroke-width", (d) => lineWidth(d.target)).attr("d", (d) => {
         const origSource = d.source;
         const origTarget = d.target;
-        const source = [
+        const source = vertical ? [
+          origSource.state.rect.x + origSource.state.rect.width / 2,
+          origSource.state.rect.y + origSource.state.rect.height + lineWidth(origSource) / 2
+        ] : [
           origSource.state.rect.x + origSource.state.rect.width,
           origSource.state.rect.y + origSource.state.rect.height + lineWidth(origSource) / 2
         ];
-        const target = [
+        const target = vertical ? [
+          origTarget.state.rect.x + origTarget.state.rect.width / 2,
+          origTarget.state.rect.y
+        ] : [
           origTarget.state.rect.x,
           origTarget.state.rect.y + origTarget.state.rect.height + lineWidth(origTarget) / 2
         ];

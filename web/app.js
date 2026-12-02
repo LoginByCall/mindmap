@@ -141,7 +141,7 @@ mm._relayout = () => {
   const full = [];
   mm.g.selectAll('g.markmap-node > foreignObject').each(function (d) {
     const t = this.querySelector('.mm-notes') && this.querySelector('.mm-t');
-    if (t) { full.push([this, d.state.size[1]]); d.state.rect.height = t.offsetHeight; }
+    if (t) { full.push([this, d.state.size[1]]); if (!mm.options.vertical) d.state.rect.height = t.offsetHeight; }
   });
   // renderData ставит height = rect.height синхронно сразу после _relayout — перебиваем следом
   queueMicrotask(() => full.forEach(([fo, h]) => fo.setAttribute('height', h)));
@@ -427,7 +427,7 @@ svg.addEventListener('contextmenu', (e) => {
 });
 
 // ---------- «схватил и тащи»: порядок и уровень веток ----------
-// верхняя треть названия цели — вставить перед ней, нижняя — после, середина — дочерней
+// первая треть названия цели по оси соседних веток — вставить перед ней, последняя — после, середина — дочерней
 let drag = null, noClick = false;
 const mark = document.body.appendChild(div('mm-drop'));
 svg.addEventListener('mousedown', (e) => {
@@ -441,12 +441,16 @@ function dropAt(e) {
   const g = document.elementFromPoint(e.clientX, e.clientY)?.closest('g.markmap-node'); if (!g) return null;
   const t = g.__data__.payload.ref;
   for (let x = t; x; x = parents.get(x)) if (x === drag.n) return null;   // в себя и в своих потомков нельзя
-  const r = g.querySelector('.mm-t').getBoundingClientRect(), k = (e.clientY - r.top) / r.height;
+  const r = g.querySelector('.mm-t').getBoundingClientRect(), vertical = mm.options.vertical;
+  const k = vertical ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
   const where = !parents.get(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
-  const y = where === 'before' ? r.top - 3 : g.querySelector('foreignObject').getBoundingClientRect().bottom + 1;   // «после» — под списком
-  Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
-    top: (where === 'in' ? r.top - 3 : y) + 'px', height: where === 'in' ? r.height + 6 + 'px' : '0' });
-  mark.className = 'mm-drop ' + where;
+  const fo = g.querySelector('foreignObject').getBoundingClientRect();
+  const edge = vertical ? (where === 'before' ? r.left - 3 : fo.right + 1) : (where === 'before' ? r.top - 3 : fo.bottom + 1);
+  Object.assign(mark.style, vertical && where !== 'in' ? {
+    display: 'block', left: edge + 'px', top: fo.top - 3 + 'px', width: '0', height: fo.height + 6 + 'px'
+  } : { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
+    top: (where === 'in' ? r.top - 3 : edge) + 'px', height: where === 'in' ? r.height + 6 + 'px' : '0' });
+  mark.className = 'mm-drop ' + where + (vertical ? ' vertical' : '');
   return { t, where };
 }
 function endDrag() { clearInterval(drag?.scroll); drag?.ghost?.remove(); mark.style.display = 'none'; document.body.classList.remove('dragging'); drag = null; }
@@ -627,6 +631,13 @@ const cmds = {
   async save() { if (file) await write(file.path); else await cmds.saveAs(); },
   async saveAs() { const p = await bridge.call('save_dialog', { name: file?.name || 'mindmap.mm.md' }); if (p) await write(p); },
   pdf: () => exportPdf(null),
+  async orientation() {
+    const vertical = !mm.options.vertical;
+    mm.setOptions({ vertical });
+    $('orientationBtn').textContent = vertical ? t('Горизонтально') : t('Вертикально');
+    await mm.renderData();
+    await mm.fit();
+  },
   toggleSrc() { src.classList.toggle('hidden'); $('srcBtn').classList.toggle('on'); if (!src.classList.contains('hidden')) src.focus(); },
   file() {   // повторный клик по «Файл» закрывает меню
     if (menu.style.display === 'block' && menu.dataset.owner === 'file') return hideMenu();
@@ -672,12 +683,16 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.target === src || editing) return;   // в текстовых полях — штатное поведение
   const n = sel, p = n && parents.get(n);
+  const nav = mm.options.vertical ? { parent: 'ArrowUp', child: 'ArrowDown', previous: 'ArrowLeft', next: 'ArrowRight' }
+    : { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]
-    : e.altKey ? n && { ArrowUp: () => move(n, -1), ArrowDown: () => move(n, 1), ArrowLeft: () => outdent(n), ArrowRight: () => indent(n) }[e.key]
+    : e.altKey ? n && {
+      [nav.previous]: () => move(n, -1), [nav.next]: () => move(n, 1), [nav.parent]: () => outdent(n), [nav.child]: () => indent(n)
+    }[e.key]
     : n && {
       Tab: () => addChild(n), Enter: () => (e.shiftKey ? startEdit(n, true) : addSibling(n)), Delete: () => remove(n), F2: () => startEdit(n), ' ': () => toggle(n),
-      ArrowLeft: () => p && go(p), ArrowRight: () => n.children.length && !n.fold && go(n.children[0]),
-      ArrowUp: () => p && go(p.children[p.children.indexOf(n) - 1]), ArrowDown: () => p && go(p.children[p.children.indexOf(n) + 1]),
+      [nav.parent]: () => p && go(p), [nav.child]: () => n.children.length && !n.fold && go(n.children[0]),
+      [nav.previous]: () => p && go(p.children[p.children.indexOf(n) - 1]), [nav.next]: () => p && go(p.children[p.children.indexOf(n) + 1]),
     }[e.key];
   if (act) { e.preventDefault(); act(); }
 });

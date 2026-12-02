@@ -12,7 +12,26 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     // регрессия: обёртка строк в t() однажды вклеила «t(» в узел без списка
     ok(!/t\(|\)[▸▾]/.test(svg.textContent), 'no stray t( in rendered nodes');
     // правый клик по узлу -> меню
-    const g = elOf('Мышь'); const r = g.getBoundingClientRect();
+    const g = elOf('Мышь');
+    $('orientationBtn').click(); await sleep(500);
+    const vr = elOf('Mind Map').getBoundingClientRect(), vc = g.getBoundingClientRect();
+    ok(mm.options.vertical && vc.top >= vr.bottom, 'vertical orientation lays children below parent');
+    sel = root; key('ArrowDown'); ok(sel === root.children[0], 'vertical Down enters first child');
+    key('ArrowRight'); ok(sel === root.children[1], 'vertical Right enters next sibling');
+    key('ArrowLeft'); ok(sel === root.children[0], 'vertical Left enters previous sibling');
+    key('ArrowUp'); ok(sel === root, 'vertical Up enters parent');
+    sel = root.children[0]; key('ArrowRight', { altKey: true }); await sleep(300);
+    ok(root.children[1] === sel, 'vertical Alt+Right moves branch after sibling');
+    key('ArrowLeft', { altKey: true }); await sleep(300);
+    drag = { n: root.children[1] };
+    const dr = g.querySelector('.mm-t').getBoundingClientRect();
+    const dropped = dropAt({ clientX: dr.left + 2, clientY: dr.top + dr.height / 2 });
+    ok(dropped?.where === 'before' && mark.className === 'mm-drop before vertical' && parseFloat(mark.style.height) > 0, 'vertical drag uses left edge and vertical insertion marker');
+    endDrag();
+    $('orientationBtn').click(); await sleep(500);
+    const hr = elOf('Mind Map').getBoundingClientRect(), hc = g.getBoundingClientRect();
+    ok(!mm.options.vertical && hc.left >= hr.right, 'horizontal orientation restored');
+    const r = g.getBoundingClientRect();
     g.querySelector('foreignObject').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.x + 5, clientY: r.y + 5 }));
     ok(menu.style.display === 'block' && menu.textContent.includes('Добавить дочернюю'), 'context menu shown');
     // регрессия: клик по пустому холсту (d3-zoom глушит всплытие mousedown) должен скрыть меню
