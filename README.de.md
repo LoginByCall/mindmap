@@ -4,7 +4,7 @@
 
 *Lightweight offline mind map editor for Linux and macOS (GTK3 + WebKit2GTK, Swift + WKWebView, markmap): Markdown, FreeMind, OPML, XMind, PDF export. MIT.*
 
-![Lernkarte in Mind Map](docs/screenshot.png)
+![Lernkarte in Mind Map](docs/screenshot.de.png)
 
 *Leichter Offline-Editor für Mindmaps unter Linux und macOS (GTK3 + WebKit2GTK, Swift + WKWebView, markmap): Markdown, FreeMind, OPML, XMind, PDF-Export. MIT.*
 
@@ -22,8 +22,8 @@ Abhängigkeiten (Debian/Ubuntu): `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1`.
 ## Installation
 
 ```sh
-./build.sh [Version]     # Standard 0.4.2 → dist/mindmap_0.4.2_all.deb und dist/mindmap.run
-sudo apt install ./dist/mindmap_0.4.2_all.deb
+./build.sh [Version]     # Standard 0.4.3 → dist/mindmap_0.4.3_all.deb und dist/mindmap.run
+sudo apt install ./dist/mindmap_0.4.3_all.deb
 ```
 
 Das Paket installiert den Befehl `mindmap`, die Verknüpfung „Mind Map“ im Anwendungsmenü, das Symbol und die Dateitypen; die Abhängigkeiten zieht apt nach.

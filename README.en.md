@@ -4,7 +4,7 @@
 
 View and edit mind maps on Linux and macOS. GTK3 + WebKit2GTK (system packages) with [markmap](https://github.com/markmap/markmap) 0.18.12 and d3 7.9.0 inside, kept locally in `web/vendor/`; no network needed.
 
-![Tutorial map in Mind Map](docs/screenshot.png)
+![Tutorial map in Mind Map](docs/screenshot.en.png)
 
 ## Running
 
@@ -18,8 +18,8 @@ Dependencies (Debian/Ubuntu): `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1`.
 ## Installation
 
 ```sh
-./build.sh [version]     # default 0.4.2 → dist/mindmap_0.4.2_all.deb and dist/mindmap.run
-sudo apt install ./dist/mindmap_0.4.2_all.deb
+./build.sh [version]     # default 0.4.3 → dist/mindmap_0.4.3_all.deb and dist/mindmap.run
+sudo apt install ./dist/mindmap_0.4.3_all.deb
 ```
 
 The package installs the `mindmap` command, a "Mind Map" launcher in the application menu, an icon and file types; apt pulls in the dependencies.

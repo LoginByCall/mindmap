@@ -4,7 +4,7 @@
 
 *适用于 Linux 和 macOS 的轻量离线思维导图编辑器（GTK3 + WebKit2GTK、Swift + WKWebView、markmap）：Markdown、FreeMind、OPML、XMind、PDF 导出。MIT 许可。*
 
-![Mind Map 中的教程导图](docs/screenshot.png)
+![Mind Map 中的教程导图](docs/screenshot.zh.png)
 
 在 Linux 和 macOS 下查看和编辑思维导图。GTK3 + WebKit2GTK（系统软件包），内置 [markmap](https://github.com/markmap/markmap) 0.18.12 和 d3 7.9.0，存放在本地的 `web/vendor/` 中，无需联网。
 
@@ -20,8 +20,8 @@
 ## 安装
 
 ```sh
-./build.sh [版本]     # 默认 0.4.2 → dist/mindmap_0.4.2_all.deb 和 dist/mindmap.run
-sudo apt install ./dist/mindmap_0.4.2_all.deb
+./build.sh [版本]     # 默认 0.4.3 → dist/mindmap_0.4.3_all.deb 和 dist/mindmap.run
+sudo apt install ./dist/mindmap_0.4.3_all.deb
 ```
 
 软件包会安装 `mindmap` 命令、应用程序菜单中的“Mind Map”启动器、图标和文件类型，依赖由 apt 自动安装。

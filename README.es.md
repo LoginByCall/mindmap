@@ -4,7 +4,7 @@
 
 *Editor ligero y sin conexión de mapas mentales para Linux y macOS (GTK3 + WebKit2GTK, Swift + WKWebView, markmap): Markdown, FreeMind, OPML, XMind, exportación a PDF. MIT.*
 
-![Mapa del tutorial en Mind Map](docs/screenshot.png)
+![Mapa del tutorial en Mind Map](docs/screenshot.es.png)
 
 Visor y editor de mapas mentales para Linux y macOS. GTK3 + WebKit2GTK (paquetes del sistema); por dentro, [markmap](https://github.com/markmap/markmap) 0.18.12 y d3 7.9.0, que están en local en `web/vendor/`, así que no hace falta red.
 
@@ -20,8 +20,8 @@ Dependencias (Debian/Ubuntu): `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1`.
 ## Instalación
 
 ```sh
-./build.sh [versión]     # por defecto 0.4.2 → dist/mindmap_0.4.2_all.deb y dist/mindmap.run
-sudo apt install ./dist/mindmap_0.4.2_all.deb
+./build.sh [versión]     # por defecto 0.4.3 → dist/mindmap_0.4.3_all.deb y dist/mindmap.run
+sudo apt install ./dist/mindmap_0.4.3_all.deb
 ```
 
 El paquete instala el comando `mindmap`, el lanzador «Mind Map» en el menú de aplicaciones, el icono y los tipos de archivo; apt se encarga de las dependencias.
