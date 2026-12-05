@@ -15,7 +15,7 @@ const MAC = /Mac/.test(navigator.platform);
 const keys = (s) => (MAC ? s.replace(/Ctrl\+Shift\+/g, '⇧⌘').replace(/Ctrl\+?/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Shift\+/g, '⇧') : s);
 document.querySelector('#help .hbox').innerHTML = keys(T['@helpHtml'] || document.querySelector('#help .hbox').innerHTML);
 // о программе — под заголовком справки, без перевода; ссылку оболочка отдаст браузеру (навигация мимо index.html → link)
-const VERSION = '0.4.2', REPO = 'https://github.com/LoginByCall/mindmap';   // версию отсюда берут build.sh и macos/build.sh
+const VERSION = '0.4.3', REPO = 'https://github.com/LoginByCall/mindmap';   // версию отсюда берут build.sh и macos/build.sh
 document.querySelector('#help h2').insertAdjacentHTML('afterend', `<p class="about">Mind Map ${VERSION} · <a href="${REPO}">${REPO.slice(8)}</a></p>`);
 for (const b of document.querySelectorAll('#bar button, #help .hbox')) {
   if (b.title) b.title = keys(t(b.title));
@@ -699,8 +699,13 @@ document.addEventListener('keydown', (e) => {
 function go(n) { if (!n) return; sel = n; highlight(); const d = findD(n); if (d) mm.ensureVisible(d); }
 
 // ---------- старт ----------
-(async () => {
+async function start() {
   const init = await bridge.call('ready');
-  if (init?.file) await loadFile(init.file); else await loadMd(keys(T['@help'] || HELP), null);
+  if (init?.file) await loadFile(init.file);
+  else {
+    if (!init?.pdf && recent[0]) await openRecent(recent[0]);
+    if (!file) await loadMd(keys(T['@help'] || HELP), null);
+  }
   if (init?.pdf) { await new Promise((r) => setTimeout(r, 400)); await exportPdf(init.pdf); }
-})();
+}
+start();

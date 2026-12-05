@@ -89,10 +89,20 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     const recentDetails = menu.querySelector('details.recent'); recentDetails.open = true;
     const recentItems = [...recentDetails.querySelectorAll('.it')];
     ok(recentItems.length === 10 && recentItems[0].textContent === 'C# 100%.md' && JSON.parse(localStorage.recentFiles).length === 10, 'recent files capped at 10 newest and persisted');
-    let recentHref = '';
-    bridge.call = async (cmd, a) => cmd === 'link' ? (recentHref = a.href, { path: '/a/C# 100%.md', name: 'C# 100%.md', data: formats.b64(new TextEncoder().encode('# Recent special\n')) }) : null;
+    let recentHref = '', startupFile = null, startupPdf = null;
+    bridge.call = async (cmd, a) => cmd === 'ready' ? { file: startupFile, pdf: startupPdf }
+      : cmd === 'link' ? (recentHref = a.href, { path: '/a/C# 100%.md', name: 'C# 100%.md', data: formats.b64(new TextEncoder().encode('# Recent special\n')) }) : null;
     recentItems[0].click(); await sleep(500);
     ok(recentHref === '/a/C%23%20100%25.md' && file?.path === '/a/C# 100%.md' && root.text === 'Recent special', 'recent menu item opens its exact encoded path');
+    recentHref = ''; file = null;
+    await start();
+    ok(recentHref === '/a/C%23%20100%25.md' && file?.path === '/a/C# 100%.md', 'startup opens most recent file');
+    startupFile = { path: '/a/explicit.md', name: 'explicit.md', data: formats.b64(new TextEncoder().encode('# Explicit\n')) };
+    recentHref = ''; await start();
+    ok(!recentHref && file?.path === '/a/explicit.md' && root.text === 'Explicit', 'explicit startup file takes precedence over recent');
+    startupFile = null; startupPdf = '/a/help.pdf'; recentHref = ''; file = null;
+    await start();
+    ok(!recentHref && file === null && root.text === 'Mind Map', 'PDF startup ignores recent files');
     log('ALL PASSED');
   } catch (e) { log(e.message); }
   document.title = 'SMOKE-DONE';
