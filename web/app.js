@@ -103,9 +103,10 @@ let root, file = null, dirty = false, sel = null, clip = null, editing = null;
 let lastMd = '', undo = [], redo = [], parents = new Map();
 let recent = [];
 try { recent = JSON.parse(localStorage.recentFiles || '[]'); if (!Array.isArray(recent)) recent = []; } catch { /* хранилище недоступно — история будет только в этой сессии */ }
+function saveRecent() { try { localStorage.recentFiles = JSON.stringify(recent); } catch { /* не запомнится между запусками — не беда */ } }
 function rememberFile(f) {
   recent = [{ path: f.path, name: f.name }, ...recent.filter((r) => r.path !== f.path)].slice(0, 10);
-  try { localStorage.recentFiles = JSON.stringify(recent); } catch { /* не запомнится между запусками — не беда */ }
+  saveRecent();
 }
 
 // ---------- мост к оболочке (GTK / macOS), команды — web/BRIDGE.md ----------
@@ -700,7 +701,11 @@ function go(n) { if (!n) return; sel = n; highlight(); const d = findD(n); if (d
 
 // ---------- старт ----------
 async function start() {
-  const init = await bridge.call('ready');
+  const init = await bridge.call('ready', { recent: recent.map((r) => r.path) });
+  if (init?.recent) {   // недавних, которых больше нет на диске (перенесены, удалены), — в списке не остаётся
+    const onDisk = new Set(init.recent);
+    recent = recent.filter((r) => onDisk.has(r.path)); saveRecent();
+  }
   if (init?.file) await loadFile(init.file);
   else {
     if (!init?.pdf && recent[0]) await openRecent(recent[0]);

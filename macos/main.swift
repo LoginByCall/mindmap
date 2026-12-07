@@ -30,6 +30,11 @@ func writeFile(_ p: String, _ b64: String) throws -> [String: Any] {
     return ["path": p, "name": name(p)]
 }
 
+/// Недавние файлы, которые ещё есть на диске: старт не спотыкается о перенесённые и удалённые.
+func existing(_ paths: [String]) -> [String] {
+    paths.filter { var dir: ObjCBool = false; return FileManager.default.fileExists(atPath: $0, isDirectory: &dir) && !dir.boolValue }
+}
+
 enum Link { case web(URL), map(String), show(String) }
 /// Куда ведёт ссылка из карты (как link_target в mindmap.py). Относительный путь — от папки карты.
 func linkTarget(_ href: String, base: String?) throws -> Link {
@@ -97,6 +102,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
         }
         NSApp.mainMenu = menu()
         let cfg = WKWebViewConfiguration()
+        if ProcessInfo.processInfo.environment["MINDMAP_TEST"] != nil { cfg.websiteDataStore = .nonPersistent() }   // тесты: «Недавние» и прочее хранилище владельца не трогается
         cfg.userContentController.add(self, name: "app")
         cfg.userContentController.addUserScript(WKUserScript(   // до app.js: словарь для интерфейса, справки и обучения
             source: "window.I18N = \(dict); document.documentElement.lang = '\(lang)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -241,7 +247,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMess
                 if let p = start {   // нет файла — новая карта с этим именем, заготовку сделает JS
                     file = FileManager.default.fileExists(atPath: p) ? try readFile(p) : ["path": p, "name": name(p), "data": NSNull()]
                 }
-                val = ["file": file, "pdf": pdfOut ?? NSNull()]
+                val = ["file": file, "pdf": pdfOut ?? NSNull(), "recent": existing(a["recent"] as? [String] ?? [])]
             case "state":
                 dirty = a["dirty"] as? Bool ?? false
                 win.title = (str("name") ?? "") + " — Mind Map"
@@ -311,6 +317,8 @@ check("~", nil, "show " + NSHomeDirectory())
 check("javascript:alert(1)", base, "error")
 check("доки", nil, "error")
 check("нет.pdf", base, "error")
+let kept = existing([d + "/сеть.md", d + "/нет.md", d + "/доки"])
+if kept != [d + "/сеть.md"] { print("FAIL existing: \(kept)"); exit(1) }
 print("selftest: ok")
 #else
 let app = NSApplication.shared

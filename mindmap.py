@@ -46,6 +46,11 @@ def save(path, data):
     return {'path': path, 'name': os.path.basename(path)}
 
 
+def existing(paths):
+    """Недавние файлы, которые ещё есть на диске: старт не спотыкается о перенесённые и удалённые."""
+    return [p for p in paths if os.path.isfile(p)]
+
+
 def link_target(href, base):
     """Куда ведёт ссылка из карты: ('web', url) | ('map', путь) | ('show', путь). Относительный путь — от папки карты."""
     u = urllib.parse.urlsplit(href)
@@ -222,7 +227,8 @@ def main():
         mid, cmd, a = msg['id'], msg['cmd'], msg['args']
         try:
             if cmd == 'ready':
-                val = {'file': load(start) if start and os.path.exists(start) else None, 'pdf': pdf_out}
+                val = {'file': load(start) if start and os.path.exists(start) else None, 'pdf': pdf_out,
+                       'recent': existing(a.get('recent', []))}
                 if start and not os.path.exists(start):  # новый файл с указанным именем: карту-заготовку сделает JS
                     val['file'] = {'path': start, 'name': os.path.basename(start), 'data': None}
             elif cmd == 'state':

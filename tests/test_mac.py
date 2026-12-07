@@ -1,6 +1,7 @@
 """python3 tests/test_mac.py [dist/MindMap-<версия>.dmg] — проверка macOS-сборки на Маке по ssh (MAC=user@host).
 
-Ставит .dmg во временную папку /tmp на Маке и после удаляет. Проверяет:
+Ставит .dmg во временную папку /tmp на Маке и после удаляет. Хранилище страницы у запусков — в памяти (MINDMAP_TEST=1):
+«Недавние» и прочие настройки владельца не затрагиваются. Проверяет:
 M9 — бинарник universal, .dmg ≤ 10 МБ; M3 — PDF одной страницей, нижняя и самая длинная ветки внутри;
 M2 — .mm/.opml/.xmind открываются (байты из Swift, разбор в formats.js); M5 — язык по -AppleLanguages;
 M1 — окно со стартовой картой, закрытие окна без падения (снимок экрана кладётся в dist/mac-screen.png — посмотреть глазами).
@@ -30,7 +31,7 @@ def ssh(cmd, timeout=120):
 
 def pdf(args, lang='ru', name='out.pdf'):
     """Экспорт в PDF через «open» (графический сеанс); возвращает (pdfinfo, pdftotext -bbox) или None."""
-    rc, out = ssh(f'rm -f {T}/{name}; {WAKE}; open -W -n -a {T}/MindMap.app --args {args} --pdf {T}/{name} -AppleLanguages "({lang})"'
+    rc, out = ssh(f'rm -f {T}/{name}; {WAKE}; open -W -n --env MINDMAP_TEST=1 -a {T}/MindMap.app --args {args} --pdf {T}/{name} -AppleLanguages "({lang})"'
                   f' & p=$!; for i in $(seq 60); do [ -s {T}/{name} ] && ! kill -0 $p 2>/dev/null && break; sleep 1; done; kill $p 2>/dev/null; ls {T}/{name}')
     if rc:
         return None
@@ -69,12 +70,13 @@ try:
     # M1: обычный запуск — окно видно, через 3 с карта нарисована (снимок делает само приложение: screencapture по ssh
     # без разрешения «Запись экрана» видит только обои)
     shot = os.path.join(root, 'dist', 'mac-screen.png')
-    rc, out = ssh(f'{WAKE}; open -W -n --env MINDMAP_SNAPSHOT={T}/screen.png --stderr {T}/m1.txt -a {T}/MindMap.app --args -AppleLanguages "(ru)"'
+    rc, out = ssh(f'{WAKE}; open -W -n --env MINDMAP_TEST=1 --env MINDMAP_SNAPSHOT={T}/screen.png --stderr {T}/m1.txt -a {T}/MindMap.app --args -AppleLanguages "(ru)"'
                   f' & p=$!; for i in $(seq 20); do kill -0 $p 2>/dev/null || break; sleep 1; done; kill $p 2>/dev/null; cat {T}/m1.txt')
     subprocess.run(['scp', '-q', f'{MAC}:{T}/screen.png', shot])
     ok('visible=true' in out and os.path.exists(shot), f'M1: окно видно, снимок карты — dist/mac-screen.png ({out.strip()})')
     # регрессия: после закрытия окна applicationShouldTerminate обращался к освобождённому окну — SIGSEGV
     ok('exit: ok' in out, 'закрытие окна → штатный выход, без падения')
 finally:
-    ssh(f'hdiutil detach -quiet {T}/vol 2>/dev/null; rm -rf {T}')
+    # процессы зависших экспортов (запертый экран) не должны оставаться на Маке; [m] — чтобы не сопоставить сам ssh-шелл
+    ssh(f'pkill -f "mm-test/MindMap.app/Contents/MacOS/[m]indmap"; hdiutil detach -quiet {T}/vol 2>/dev/null; rm -rf {T}')
 sys.exit(1 if fails else 0)

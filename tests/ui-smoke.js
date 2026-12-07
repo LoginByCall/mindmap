@@ -89,14 +89,23 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     const recentDetails = menu.querySelector('details.recent'); recentDetails.open = true;
     const recentItems = [...recentDetails.querySelectorAll('.it')];
     ok(recentItems.length === 10 && recentItems[0].textContent === 'C# 100%.md' && JSON.parse(localStorage.recentFiles).length === 10, 'recent files capped at 10 newest and persisted');
-    let recentHref = '', startupFile = null, startupPdf = null;
-    bridge.call = async (cmd, a) => cmd === 'ready' ? { file: startupFile, pdf: startupPdf }
-      : cmd === 'link' ? (recentHref = a.href, { path: '/a/C# 100%.md', name: 'C# 100%.md', data: formats.b64(new TextEncoder().encode('# Recent special\n')) }) : null;
+    let recentHref = '', startupFile = null, startupPdf = null, gone = new Set(), asked = [];   // gone — «недавних» нет на диске, оболочка отсеивает их в ready
+    const fileAt = (href) => { const path = decodeURIComponent(href); return { path, name: path.split('/').pop(), data: formats.b64(new TextEncoder().encode('# Recent special\n')) }; };
+    bridge.call = async (cmd, a = {}) => cmd === 'ready' ? { file: startupFile, pdf: startupPdf, recent: a.recent.filter((p) => !gone.has(p)) }
+      : cmd === 'link' ? (recentHref = a.href, asked.push(a.href), fileAt(a.href)) : null;
     recentItems[0].click(); await sleep(500);
     ok(recentHref === '/a/C%23%20100%25.md' && file?.path === '/a/C# 100%.md' && root.text === 'Recent special', 'recent menu item opens its exact encoded path');
     recentHref = ''; file = null;
     await start();
     ok(recentHref === '/a/C%23%20100%25.md' && file?.path === '/a/C# 100%.md', 'startup opens most recent file');
+    // регрессия: двух самых недавних нет на диске (перенесены, удалены) — старт молча открывает третий и вычёркивает пропажи, а не спотыкается об ошибке
+    gone = new Set(['/a/C# 100%.md', '/a/11.md']); asked = []; file = null;
+    await start();
+    ok(asked.join() === '/a/10.md' && recent.map((r) => r.path).join() === '/a/10.md,/a/9.md,/a/8.md,/a/7.md,/a/6.md,/a/5.md,/a/4.md,/a/3.md'
+       && JSON.parse(localStorage.recentFiles).length === 8, 'startup skips missing recent files and drops them from the list');
+    gone = new Set(recent.map((r) => r.path)); asked = []; file = null;
+    await start();
+    ok(!asked.length && file === null && root.text === 'Mind Map' && localStorage.recentFiles === '[]', 'no recent file on disk — help map, no link call');
     startupFile = { path: '/a/explicit.md', name: 'explicit.md', data: formats.b64(new TextEncoder().encode('# Explicit\n')) };
     recentHref = ''; await start();
     ok(!recentHref && file?.path === '/a/explicit.md' && root.text === 'Explicit', 'explicit startup file takes precedence over recent');
