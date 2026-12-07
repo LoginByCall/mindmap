@@ -20,8 +20,8 @@ Dependencias (Debian/Ubuntu): `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1`.
 ## Instalación
 
 ```sh
-./build.sh [versión]     # por defecto 0.4.3 → dist/mindmap_0.4.3_all.deb y dist/mindmap.run
-sudo apt install ./dist/mindmap_0.4.3_all.deb
+./build.sh [versión]     # por defecto 0.4.4 → dist/mindmap_0.4.4_all.deb y dist/mindmap.run
+sudo apt install ./dist/mindmap_0.4.4_all.deb
 ```
 
 El paquete instala el comando `mindmap`, el lanzador «Mind Map» en el menú de aplicaciones, el icono y los tipos de archivo; apt se encarga de las dependencias.
