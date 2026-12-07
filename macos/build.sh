@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 VER=${1:-$(sed -n "s/^const VERSION = '\([^']*\)'.*/\1/p" web/app.js)}   # по умолчанию — из web/app.js
-MAC=${MAC:-alexander@192.168.88.250}
+MAC=${MAC:-alexander@10.10.10.250}
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
 s="$tmp/src" && mkdir -p "$s/MindMap.iconset"
 cp macos/main.swift "$s/"

@@ -11,7 +11,7 @@ M1 — окно со стартовой картой, закрытие окна 
 import glob, os, re, subprocess, sys, tempfile, unicodedata
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-MAC = os.environ.get('MAC', 'alexander@192.168.88.250')
+MAC = os.environ.get('MAC', 'alexander@10.10.10.250')
 dmg = sys.argv[1] if len(sys.argv) > 1 else max(glob.glob(os.path.join(root, 'dist', 'MindMap-*.dmg')), key=os.path.getmtime)
 T = '/tmp/mm-test'
 WAKE = 'caffeinate -u -t 2'   # «пользователь здесь» — дисплей просыпается

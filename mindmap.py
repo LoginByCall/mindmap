@@ -157,10 +157,11 @@ def main():
         return path
 
     def print_pdf(path, w, h, done):
-        # ponytail: имя виртуального принтера GTK локализовано — берём перевод из домена gtk30
+        # ponytail: имя виртуального принтера — из домена gtk30 с контекстом «printer», как его называет сам GTK;
+        # без контекста в русском выходит «Печатать в файл», а принтер называется «Print to File» → Printer not found
         k = min(1.0, 5000 / max(w, h) / 0.2646)  # PDF ограничивает страницу ~5 м
         ps = Gtk.PrintSettings()
-        ps.set_printer(gettext.dgettext('gtk30', 'Print to File'))
+        ps.set_printer(gettext.dpgettext('gtk30', 'printer', 'Print to File'))
         ps.set(Gtk.PRINT_SETTINGS_OUTPUT_FILE_FORMAT, 'pdf')
         ps.set(Gtk.PRINT_SETTINGS_OUTPUT_URI, GLib.filename_to_uri(path))
         setup = Gtk.PageSetup()
