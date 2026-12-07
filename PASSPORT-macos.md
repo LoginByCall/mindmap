@@ -1,6 +1,6 @@
 # Паспорт задачи: Mind Map для macOS
 
-**Статус:** закрыта. Выпущены v0.4.0 (macOS) и v0.4.1 (сопровождение). Установлено 0.4.1: этот ПК (Ubuntu, .deb), iMac (`/Applications/MindMap.app`).
+**Статус:** закрыта. Выпущены v0.4.0 (macOS) и v0.4.1 (сопровождение). Установлено: этот ПК (Ubuntu, .deb) — 0.4.3; iMac (`/Applications/MindMap.app`) — 0.4.2 [измерено: 2026-12-07].
 
 ## Критические требования (дословно)
 
@@ -77,6 +77,8 @@
 - [2026-11-20] AUTO — в .deb добавлено поле `Homepage` (ссылка «Developer website»).
 - [2026-11-20] AUTO — «О программе» — строка «Mind Map <версия> · github.com/LoginByCall/mindmap» под заголовком справки, без перевода; отдельного окна нет. Версия — одна: `const VERSION` в web/app.js, build.sh и macos/build.sh берут её оттуда. Регрессия — ui-smoke.js.
 - [2026-11-20] ASK — владелец: «выпускай 0.4.1». Выпуск v0.4.1 (.deb, .run, .dmg), установка на этом ПК (pkexec apt-get) и на iMac (замена .app по ssh).
+- [2026-12-07] ASK — владелец: «собери сборку для MacOS и выложи в гитхаб». `MindMap-0.4.3.dmg` собран на iMac (`macos/`, `web/` без отличий от тега `v0.4.3`), 880 437 Б, sha256 `d43beb278e2f9f2d77c37bee54b9c38fdf0653cb2a952eb37e2a73faa7ab6dca`; test_mac.py — 15/15 (M1, M2, M3, M5, M9); актив загружен в v0.4.3 (digest на GitHub совпал), строка macOS — в заметках релиза.
+- [2026-12-07] AUTO — `ssh` к iMac падал с «Host key verification failed»: в `~/.ssh/known_hosts` не было записи для `192.168.88.250`, ключ Мака был доверен под другим именем. Добавлена запись с тем же ключом. `/Applications/MindMap.app` на iMac (0.4.2) не менял.
 
 ## Верификация
 
@@ -95,7 +97,7 @@
 
 ## СЛЕДУЮЩИЙ ШАГ
 
-- Дописать выпуск v0.4.3: релиз от 2026-12-05 опубликован с `.deb` и `.run`, без `.dmg` (iMac был выключен). На включённом iMac: `macos/build.sh` → `dist/MindMap-0.4.3.dmg` и `MAC=alexander@192.168.88.250 python3 tests/test_mac.py`; затем `gh release upload v0.4.3 dist/MindMap-0.4.3.dmg --clobber` и строка macOS в заметках релиза (как в 0.4.1). Собирать от тега `v0.4.3` (`a6b76d5`).
+- Выпуск v0.4.3 полный (`.deb`, `.run`, `.dmg`, 2026-12-07). На iMac стоит 0.4.2: заменить `/Applications/MindMap.app` на 0.4.3 — по слову владельца, как для 0.4.1.
 - Следующий выпуск: поднять `VERSION` в web/app.js и номер в README ×6, `./build.sh`, `macos/build.sh`, `gh release create`.
 
 ## Ожидает человека
