@@ -12,7 +12,7 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     // регрессия: обёртка строк в t() однажды вклеила «t(» в узел без списка
     ok(!/t\(|\)[▸▾]/.test(svg.textContent), 'no stray t( in rendered nodes');
     // правый клик по узлу -> меню
-    const g = elOf('Мышь');
+    let g = elOf('Мышь');
     $('orientationBtn').click(); await sleep(500);
     const vr = elOf('Mind Map').getBoundingClientRect(), vc = g.getBoundingClientRect();
     ok(mm.options.vertical && vc.top >= vr.bottom, 'vertical orientation lays children below parent');
@@ -45,21 +45,34 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
       const m = linkRe.exec(vlinks.find((p) => p.__data__.source === d).getAttribute('d'));
       return Math.abs(+c.getAttribute('cx') - (+m[1] - d.state.rect.x)) < 0.5;
     }), 'vertical: fold circle stays on the outgoing connector');
-    sel = root; key('ArrowDown'); ok(sel === root.children[0], 'vertical Down enters first child');
-    key('ArrowRight'); ok(sel === root.children[1], 'vertical Right enters next sibling');
-    key('ArrowLeft'); ok(sel === root.children[0], 'vertical Left enters previous sibling');
-    key('ArrowUp'); ok(sel === root, 'vertical Up enters parent');
-    sel = root.children[0]; key('ArrowRight', { altKey: true }); await sleep(300);
-    ok(root.children[1] === sel, 'vertical Alt+Right moves branch after sibling');
-    key('ArrowLeft', { altKey: true }); await sleep(300);
-    drag = { n: root.children[1] };
+    // навигация — геометрия outline: Left/Right — глубина, Up/Down — соседи
+    sel = root; key('ArrowRight'); ok(sel === root.children[0], 'vertical Right enters first child');
+    key('ArrowDown'); ok(sel === root.children[1], 'vertical Down enters next sibling');
+    key('ArrowUp'); ok(sel === root.children[0], 'vertical Up enters previous sibling');
+    key('ArrowLeft'); ok(sel === root, 'vertical Left enters parent');
+    // Alt+те-же-стрелки — те же действия: Up/Down — перестановка, порядок проверяем в модели
+    sel = root.children[0]; key('ArrowDown', { altKey: true }); await sleep(300);
+    ok(root.children.map((c) => c.text).join() === 'Клавиши,Мышь,Список под узлом,Ссылки и флажки', 'vertical Alt+Down swaps branch with next sibling');
+    key('ArrowUp', { altKey: true }); await sleep(300);
+    ok(root.children.map((c) => c.text).join() === 'Мышь,Клавиши,Список под узлом,Ссылки и флажки', 'vertical Alt+Up swaps branch back');
+    // drag: зона — трети названия цели по Y; маркер — горизонтальная черта над/под целью, без вертикального вида
+    drag = { n: root.children[2] };
+    g = elOf('Мышь');   // move выше пере-отрисовал карту — старый g отвалился
     const dr = g.querySelector('.mm-t').getBoundingClientRect();
-    const dropped = dropAt({ clientX: dr.left + 2, clientY: dr.top + dr.height / 2 });
-    ok(dropped?.where === 'before' && mark.className === 'mm-drop before vertical' && parseFloat(mark.style.height) > 0, 'vertical drag uses left edge and vertical insertion marker');
+    const before = dropAt({ clientX: dr.left + 10, clientY: dr.top + 3 });
+    ok(before?.where === 'before' && mark.className === 'mm-drop before' && parseFloat(mark.style.height) === 0 && parseFloat(mark.style.width) > 0 && Math.abs(parseFloat(mark.style.top) - (dr.top - 3)) < 0.01, 'vertical drag: top third of title inserts before, horizontal line above the title');
+    const after = dropAt({ clientX: dr.left + 10, clientY: dr.bottom - 3 });
+    ok(after?.where === 'after' && mark.className === 'mm-drop after' && Math.abs(parseFloat(mark.style.top) - (g.querySelector('foreignObject').getBoundingClientRect().bottom + 1)) < 0.01, 'vertical drag: bottom third inserts after, line under the node');
+    const into = dropAt({ clientX: dr.left + 10, clientY: dr.top + dr.height / 2 });
+    ok(into?.where === 'in' && mark.className === 'mm-drop in' && parseFloat(mark.style.height) > 0, 'vertical drag: middle keeps the frame around the title');
+    moveTo(drag.n, before);   // не только маркер: модель реально перестраивается
+    ok(root.children.map((c) => c.text).join() === 'Список под узлом,Мышь,Клавиши,Ссылки и флажки', 'moveTo with drop zone reorders the model');
+    await sleep(300);   // moveTo запускает draw с анимацией 250 мс — дождаться перед сменой ориентации
     endDrag();
     $('orientationBtn').click(); await sleep(500);
+    g = elOf('Мышь');
     const hr = elOf('Mind Map').getBoundingClientRect(), hc = g.getBoundingClientRect();
-    ok(!mm.options.vertical && hc.left >= hr.right, 'horizontal orientation restored');
+    ok(!mm.options.vertical && hc.left >= hr.right, `horizontal orientation restored (root ${hr.left}…${hr.right}, child ${hc.left}…${hc.right})`);
     const r = g.getBoundingClientRect();
     g.querySelector('foreignObject').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.x + 5, clientY: r.y + 5 }));
     ok(menu.style.display === 'block' && menu.textContent.includes('Добавить дочернюю'), 'context menu shown');

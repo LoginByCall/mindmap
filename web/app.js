@@ -477,16 +477,14 @@ function dropAt(e) {
   const g = document.elementFromPoint(e.clientX, e.clientY)?.closest('g.markmap-node'); if (!g) return null;
   const t = g.__data__.payload.ref;
   for (let x = t; x; x = parents.get(x)) if (x === drag.n) return null;   // в себя и в своих потомков нельзя
-  const r = g.querySelector('.mm-t').getBoundingClientRect(), vertical = mm.options.vertical;
-  const k = vertical ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
+  const r = g.querySelector('.mm-t').getBoundingClientRect();
+  const k = (e.clientY - r.top) / r.height;
   const where = !parents.get(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
   const fo = g.querySelector('foreignObject').getBoundingClientRect();
-  const edge = vertical ? (where === 'before' ? r.left - 3 : fo.right + 1) : (where === 'before' ? r.top - 3 : fo.bottom + 1);
-  Object.assign(mark.style, vertical && where !== 'in' ? {
-    display: 'block', left: edge + 'px', top: fo.top - 3 + 'px', width: '0', height: fo.height + 6 + 'px'
-  } : { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
+  const edge = where === 'before' ? r.top - 3 : fo.bottom + 1;
+  Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
     top: (where === 'in' ? r.top - 3 : edge) + 'px', height: where === 'in' ? r.height + 6 + 'px' : '0' });
-  mark.className = 'mm-drop ' + where + (vertical ? ' vertical' : '');
+  mark.className = 'mm-drop ' + where;
   return { t, where };
 }
 function endDrag() { clearInterval(drag?.scroll); drag?.ghost?.remove(); mark.style.display = 'none'; document.body.classList.remove('dragging'); drag = null; }
@@ -719,8 +717,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.target === src || editing) return;   // в текстовых полях — штатное поведение
   const n = sel, p = n && parents.get(n);
-  const nav = mm.options.vertical ? { parent: 'ArrowUp', child: 'ArrowDown', previous: 'ArrowLeft', next: 'ArrowRight' }
-    : { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
+  const nav = { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]
     : e.altKey ? n && {
       [nav.previous]: () => move(n, -1), [nav.next]: () => move(n, 1), [nav.parent]: () => outdent(n), [nav.child]: () => indent(n)
