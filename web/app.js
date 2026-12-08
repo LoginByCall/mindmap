@@ -165,7 +165,25 @@ mm._relayout = () => {
   // renderData синхронно после _relayout ставит height = rect.height и cx кружка = width/2 — перебиваем следом
   queueMicrotask(() => {
     full.forEach(([fo, h]) => fo.setAttribute('height', h));
-    if (mm.options.vertical) mm.g.selectAll('g.markmap-node > circle').attr('cx', STEM);   // кружок на стволе, а не внизу по центру
+    if (mm.options.vertical) {
+      mm.g.selectAll('g.markmap-node > circle').attr('cx', STEM);   // кружок на стволе, а не внизу по центру
+      // левая граница блока — от верха до нижней черты, x = начало нижней черты; внутри g,
+      // чтобы не попадать в vendor-join прямых line-детей узла (двойной ключ сломал бы основную черту)
+      mm.g.selectAll('g.markmap-node').each(function (d) {
+        let l = this.querySelector(':scope > g > line.mm-left');
+        if (!l) {
+          const w = document.createElementNS(svg.namespaceURI, 'g');
+          l = document.createElementNS(svg.namespaceURI, 'line');
+          l.setAttribute('class', 'mm-left');
+          w.appendChild(l);
+          this.appendChild(w);
+        }
+        const lw = mm.options.lineWidth(d);
+        l.setAttribute('x1', -1); l.setAttribute('x2', -1);
+        l.setAttribute('y1', 0); l.setAttribute('y2', d.state.rect.height + lw / 2);
+        l.setAttribute('stroke', mm.options.color(d)); l.setAttribute('stroke-width', lw);
+      });
+    } else mm.g.selectAll('g.markmap-node > g > line.mm-left').each(function () { this.parentNode.remove(); });
   });
 };
 // вендор рисует связи д3-кривой через transition; в вертикальном — заменяем ортогональным путём

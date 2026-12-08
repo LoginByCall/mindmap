@@ -45,6 +45,21 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
       const m = linkRe.exec(vlinks.find((p) => p.__data__.source === d).getAttribute('d'));
       return Math.abs(+c.getAttribute('cx') - (+m[1] - d.state.rect.x)) < 0.5;
     }), 'vertical: fold circle stays on the outgoing connector');
+    // левая граница блока: у каждого видимого узла ровно одна mm-left, тот же stroke/толщина, что у нижней черты,
+    // x = начало нижней черты, от верха узла до черты
+    ok(vds.every((d) => {
+      const g = [...svg.querySelectorAll('g.markmap-node')].find((e) => e.__data__ === d);
+      const lines = g ? g.querySelectorAll('line.mm-left') : [];
+      const main = g && g.querySelector(':scope > line');
+      if (!g || lines.length !== 1 || !main) return false;
+      const l = lines[0];
+      return +l.getAttribute('x1') === +l.getAttribute('x2')
+        && +l.getAttribute('y1') === 0
+        && Math.abs(+l.getAttribute('x1') - +main.getAttribute('x1')) < 0.01
+        && Math.abs(+l.getAttribute('y2') - +main.getAttribute('y1')) < 0.01
+        && l.getAttribute('stroke') === main.getAttribute('stroke')
+        && l.getAttribute('stroke-width') === main.getAttribute('stroke-width');
+    }), 'vertical: one mm-left border per node, same stroke and thickness as the bottom line');
     // навигация — геометрия outline: Left/Right — глубина, Up/Down — соседи
     sel = root; key('ArrowRight'); ok(sel === root.children[0], 'vertical Right enters first child');
     key('ArrowDown'); ok(sel === root.children[1], 'vertical Down enters next sibling');
@@ -73,6 +88,7 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     g = elOf('Мышь');
     const hr = elOf('Mind Map').getBoundingClientRect(), hc = g.getBoundingClientRect();
     ok(!mm.options.vertical && hc.left >= hr.right, `horizontal orientation restored (root ${hr.left}…${hr.right}, child ${hc.left}…${hc.right})`);
+    ok(!svg.querySelector('line.mm-left'), 'horizontal: no mm-left borders left over');
     const r = g.getBoundingClientRect();
     g.querySelector('foreignObject').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.x + 5, clientY: r.y + 5 }));
     ok(menu.style.display === 'block' && menu.textContent.includes('Добавить дочернюю'), 'context menu shown');
