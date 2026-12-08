@@ -232,6 +232,7 @@ async function draw(fit) {
   await mm.setData(toINode(root));
   if (fit) await mm.fit();
   await highlight();
+  updateListsBtn();
 }
 function findD(n) {
   let r = null;
@@ -340,6 +341,22 @@ function setOl(n) { if (n.ol) delete n.ol; else { n.ol = 1; n.children.forEach((
 function toggleCheck(n) { n.text = n.text.replace(CB_RE, (m, c) => `[${c === ' ' ? 'x' : ' '}] `); commit(); }
 function setCheck(n, on) { n.text = on ? '[ ] ' + n.text : n.text.replace(CB_RE, ''); commit(); }
 function toggleNotes(n) { if (n.notes?.length) { n.notesFold = !n.notesFold; commit(); } }
+// панельная кнопка «Свернуть/развернуть списки»: состояние списков по карте и массовая свёртка — один commit
+const listsBtn = $('listsBtn');
+const notesStats = () => {
+  let total = 0, folded = 0;
+  (function w(n) { if (n.notes?.length) { total++; folded += !!n.notesFold; } n.children.forEach(w); })(root);
+  return { total, folded };
+};
+function foldAllNotes(v) {
+  (function w(n) { if (n.notes?.length) n.notesFold = v; n.children.forEach(w); })(root);
+  commit();
+}
+function updateListsBtn() {
+  const { total, folded } = notesStats();
+  listsBtn.disabled = !total;
+  listsBtn.textContent = folded < total ? t('Свернуть списки') : t('Развернуть списки');
+}
 const copy = (n) => { clip = structuredClone(n); };
 const cut = (n) => { copy(n); remove(n); };
 function paste(n) { if (!clip) return; const c = structuredClone(clip); n.children.push(c); n.fold = false; sel = c; commit(); }
@@ -702,6 +719,7 @@ const cmds = {
   fit: () => mm.fit(),
   zoomIn: () => zoomBy(1.25), zoomOut: () => zoomBy(0.8),
   undo: undoFn, redo: redoFn,
+  toggleLists: () => { const { total, folded } = notesStats(); if (total) foldAllNotes(folded < total); },
 };
 document.querySelectorAll('#bar button, #help [data-cmd]').forEach((b) => { b.onclick = () => cmds[b.dataset.cmd](); });
 

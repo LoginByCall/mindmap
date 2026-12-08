@@ -176,6 +176,31 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     startupFile = null; startupPdf = '/a/help.pdf'; recentHref = ''; file = null;
     await start();
     ok(!recentHref && file === null && root.text === 'Mind Map', 'PDF startup ignores recent files');
+    // глобальная кнопка списков: один клик сворачивает/разворачивает все списки, одна запись undo
+    const lb = $('listsBtn');
+    ok(!lb.disabled && lb.textContent === 'Свернуть списки', 'lists button: initial collapse label on the help map');
+    // два списка под разными узлами — для смешанного состояния
+    src.value = '# L\n\n- A\n  > - a1\n  > - a2\n- B\n  > - b1\n'; src.dispatchEvent(new Event('input')); await sleep(800);
+    const undoBefore = undo.length;
+    lb.click(); await sleep(600);
+    const noteNodes = [];
+    (function w(n) { if (n.notes?.length) noteNodes.push(n); n.children.forEach(w); })(root);
+    ok(noteNodes.length === 2 && noteNodes.every((n) => n.notesFold), 'global collapse folds every list');
+    ok((src.value.match(/<!-- notes: fold -->/g) || []).length === 2, 'fold markers serialized to source');
+    ok(undo.length === undoBefore + 1, 'global collapse is one undo entry');
+    ok(lb.textContent === 'Развернуть списки' && !lb.disabled, 'lists button flips to expand label');
+    // индивидуальный ▸: раскрывается только свой список, кнопка возвращается к подписи «свернуть» (смешанное состояние)
+    elOf('A').querySelector('[data-nt]').dispatchEvent(new MouseEvent('click', { bubbles: true })); await sleep(600);
+    const one = noteNodes.find((n) => n.text === 'A'), other = noteNodes.find((n) => n.text === 'B');
+    ok(one.notesFold === false && other.notesFold, 'individual data-nt expands only its list');
+    ok(lb.textContent === 'Свернуть списки', 'mixed state returns the collapse label');
+    lb.click(); await sleep(600);
+    ok(noteNodes.every((n) => n.notesFold), 'global collapse folds the mixed state');
+    lb.click(); await sleep(600);
+    ok(noteNodes.every((n) => !n.notesFold), 'global expand opens every list');
+    // карта без списков — кнопка отключена
+    src.value = '# X\n\n- Y\n'; src.dispatchEvent(new Event('input')); await sleep(800);
+    ok(lb.disabled && svg.querySelectorAll('g.markmap-node').length === 2, 'lists button disabled on a map without lists');
     log('ALL PASSED');
   } catch (e) { log(e.message); }
   document.title = 'SMOKE-DONE';
