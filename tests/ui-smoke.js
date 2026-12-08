@@ -16,6 +16,35 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     $('orientationBtn').click(); await sleep(500);
     const vr = elOf('Mind Map').getBoundingClientRect(), vc = g.getBoundingClientRect();
     ok(mm.options.vertical && vc.top >= vr.bottom, 'vertical orientation lays children below parent');
+    // левая иерархическая раскладка: отступ за глубину, preorder сверху вниз, ортогональная связь от ствола родителя к левому краю ребёнка
+    // DOM-порядок не порядок дерева (join d3) — видимые узлы собираем обходом данных: дети только если !fold
+    const vds = [], pOf = new Map();
+    (function w(d, p) { pOf.set(d, p); vds.push(d); if (!d.payload?.fold) (d.children || []).forEach((c) => w(c, d)); })(mm.state.data, null);
+    const indents = vds.filter((d) => pOf.get(d)).map((d) => d.state.rect.x - pOf.get(d).state.rect.x);
+    ok(indents.length > 1 && indents.every((k) => k === indents[0] && k > 0), 'vertical: uniform right indent per depth');
+    ok(vds.every((d, i) => !i || d.state.rect.y > vds[i - 1].state.rect.y), 'vertical: preorder order top to bottom');
+    const linkRe = /^M (-?[\d.]+) (-?[\d.]+) V (-?[\d.]+) H (-?[\d.]+)$/;
+    const vlinks = [...svg.querySelectorAll('.markmap-link')];
+    // регрессия: у узла с заметками связь входит на середину названия, а не на середину всего rect
+    const nt = elOf('Список под узлом'), th = nt.querySelector('.mm-t').offsetHeight, nr = nt.__data__.state.rect;
+    ok(th < nr.height, 'notes node: title shorter than full rect');
+    const entryY = (target) => {
+      const g = [...svg.querySelectorAll('g.markmap-node')].find((e) => e.__data__ === target);
+      return target.state.rect.y + (g.querySelector('.mm-notes') ? g.querySelector('.mm-t').offsetHeight : target.state.rect.height) / 2;
+    };
+    ok(vlinks.length > 1 && vlinks.every((p) => {
+      const { source, target } = p.__data__, m = linkRe.exec(p.getAttribute('d'));
+      return m && +m[4] === target.state.rect.x
+        && Math.abs(+m[3] - entryY(target)) < 0.5
+        && Math.abs(+m[2] - (source.state.rect.y + source.state.rect.height + mm.options.lineWidth(source) / 2)) < 0.01
+        && +m[1] > source.state.rect.x && +m[1] < target.state.rect.x;
+    }), 'vertical: orthogonal link down from parent stem then to child left edge');
+    ok([...svg.querySelectorAll('g.markmap-node > circle')].every((c) => {
+      const d = c.closest('g.markmap-node').__data__;
+      if (d.payload?.fold) return true;
+      const m = linkRe.exec(vlinks.find((p) => p.__data__.source === d).getAttribute('d'));
+      return Math.abs(+c.getAttribute('cx') - (+m[1] - d.state.rect.x)) < 0.5;
+    }), 'vertical: fold circle stays on the outgoing connector');
     sel = root; key('ArrowDown'); ok(sel === root.children[0], 'vertical Down enters first child');
     key('ArrowRight'); ok(sel === root.children[1], 'vertical Right enters next sibling');
     key('ArrowLeft'); ok(sel === root.children[0], 'vertical Left enters previous sibling');

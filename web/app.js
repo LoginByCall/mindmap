@@ -137,15 +137,50 @@ document.addEventListener('gesturechange', (e) => { e.preventDefault(); zoomBy(e
 // foreignObject растягиваем на полную высоту: WebKit при сдвиге полотна перерисовывает только
 // его границы, и вылезающий за них список оставлял следы на старом месте
 const relayout = mm._relayout.bind(mm);
+// вертикальный вид — левое дерево по образцу: отступ по глубине, preorder сверху вниз,
+// родитель не по центру; связь — вертикально вниз от ствола (кружок), затем горизонтально к левому краю ребёнка
+const STEM = 16, INDENT = 32, VGAP = 10;   // ствол от левого края, отступ за глубину, зазор между строками
+let titleH = new Map();   // высота .mm-t на узлах с заметками — точка входа связи в вертикальном режиме
 mm._relayout = () => {
   relayout();
   const full = [];
+  titleH = new Map();
   mm.g.selectAll('g.markmap-node > foreignObject').each(function (d) {
     const t = this.querySelector('.mm-notes') && this.querySelector('.mm-t');
-    if (t) { full.push([this, d.state.size[1]]); if (!mm.options.vertical) d.state.rect.height = t.offsetHeight; }
+    if (t) { full.push([this, d.state.size[1]]); if (mm.options.vertical) titleH.set(d, t.offsetHeight); else d.state.rect.height = t.offsetHeight; }
   });
-  // renderData ставит height = rect.height синхронно сразу после _relayout — перебиваем следом
-  queueMicrotask(() => full.forEach(([fo, h]) => fo.setAttribute('height', h)));
+  if (mm.options.vertical) {
+    let y = 0, x2 = 0, y2 = 0;
+    (function walk(d, depth) {
+      const r = d.state.rect;
+      r.x = depth * INDENT;
+      r.y = y;
+      y += r.height + VGAP;
+      x2 = Math.max(x2, r.x + r.width);
+      y2 = Math.max(y2, r.y + r.height);
+      if (!d.payload?.fold) d.children?.forEach((c) => walk(c, depth + 1));
+    })(mm.state.data, 0);
+    mm.state.rect = { x1: 0, y1: 0, x2, y2 };   // fit/PDF — по фактическим узлам, а не по дереву вендора
+  }
+  // renderData синхронно после _relayout ставит height = rect.height и cx кружка = width/2 — перебиваем следом
+  queueMicrotask(() => {
+    full.forEach(([fo, h]) => fo.setAttribute('height', h));
+    if (mm.options.vertical) mm.g.selectAll('g.markmap-node > circle').attr('cx', STEM);   // кружок на стволе, а не внизу по центру
+  });
+};
+// вендор рисует связи д3-кривой через transition; в вертикальном — заменяем ортогональным путём
+const ortho = (d) => {
+  const s = d.source.state.rect, c = d.target.state.rect;
+  return `M ${s.x + STEM} ${s.y + s.height + mm.options.lineWidth(d.source) / 2} V ${c.y + (titleH.get(d.target) || c.height) / 2} H ${c.x}`;
+};
+const transition = mm.transition.bind(mm);
+mm.transition = (sel) => {
+  const t = transition(sel);
+  if (mm.options.vertical && sel.nodes().some((n) => n.classList && n.classList.contains('markmap-link'))) {
+    const attr = t.attr.bind(t);
+    t.attr = (name, value) => (name === 'd' ? attr(name, ortho) : attr(name, value));
+  }
+  return t;
 };
 mm.handleClick = async (e, d) => {   // клик по кружку: свернуть/развернуть и записать в модель
   await mm.toggleNode(d, e.ctrlKey || e.metaKey);   // на Mac Ctrl+клик — контекстное меню, поэтому и ⌘
