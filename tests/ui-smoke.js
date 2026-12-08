@@ -46,20 +46,25 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
       return Math.abs(+c.getAttribute('cx') - (+m[1] - d.state.rect.x)) < 0.5;
     }), 'vertical: fold circle stays on the outgoing connector');
     // левая граница блока: у каждого видимого узла ровно одна mm-left, тот же stroke/толщина, что у нижней черты,
-    // x = начало нижней черты, от верха узла до черты
-    ok(vds.every((d) => {
-      const g = [...svg.querySelectorAll('g.markmap-node')].find((e) => e.__data__ === d);
-      const lines = g ? g.querySelectorAll('line.mm-left') : [];
-      const main = g && g.querySelector(':scope > line');
-      if (!g || lines.length !== 1 || !main) return false;
-      const l = lines[0];
-      return +l.getAttribute('x1') === +l.getAttribute('x2')
-        && +l.getAttribute('y1') === 0
-        && Math.abs(+l.getAttribute('x1') - +main.getAttribute('x1')) < 0.01
-        && Math.abs(+l.getAttribute('y2') - +main.getAttribute('y1')) < 0.01
-        && l.getAttribute('stroke') === main.getAttribute('stroke')
-        && l.getAttribute('stroke-width') === main.getAttribute('stroke-width');
-    }), 'vertical: one mm-left border per node, same stroke and thickness as the bottom line');
+    // x = начало нижней черты, от верха узла до черты; видимые узлы — обход данных (свежий на каждом вызове)
+    const leftOk = (label) => {
+      const ds = [];
+      (function w(d) { ds.push(d); if (!d.payload?.fold) (d.children || []).forEach(w); })(mm.state.data);
+      ok(ds.every((d) => {
+        const g = [...svg.querySelectorAll('g.markmap-node')].find((e) => e.__data__ === d);
+        const lines = g ? g.querySelectorAll('line.mm-left') : [];
+        const main = g && g.querySelector(':scope > line');
+        if (!g || lines.length !== 1 || !main) return false;
+        const l = lines[0];
+        return +l.getAttribute('x1') === +l.getAttribute('x2')
+          && +l.getAttribute('y1') === 0
+          && Math.abs(+l.getAttribute('x1') - +main.getAttribute('x1')) < 0.01
+          && Math.abs(+l.getAttribute('y2') - +main.getAttribute('y1')) < 0.01
+          && l.getAttribute('stroke') === main.getAttribute('stroke')
+          && l.getAttribute('stroke-width') === main.getAttribute('stroke-width');
+      }), label);
+    };
+    leftOk('vertical: one mm-left border per node, same stroke and thickness as the bottom line');
     // навигация — геометрия outline: Left/Right — глубина, Up/Down — соседи
     sel = root; key('ArrowRight'); ok(sel === root.children[0], 'vertical Right enters first child');
     key('ArrowDown'); ok(sel === root.children[1], 'vertical Down enters next sibling');
@@ -70,6 +75,7 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     ok(root.children.map((c) => c.text).join() === 'Клавиши,Мышь,Список под узлом,Ссылки и флажки', 'vertical Alt+Down swaps branch with next sibling');
     key('ArrowUp', { altKey: true }); await sleep(300);
     ok(root.children.map((c) => c.text).join() === 'Мышь,Клавиши,Список под узлом,Ссылки и флажки', 'vertical Alt+Up swaps branch back');
+    leftOk('vertical: mm-left intact after redraws (subsequent vendor join sees existing borders)');
     // drag: зона — трети названия цели по Y; маркер — горизонтальная черта над/под целью, без вертикального вида
     drag = { n: root.children[2] };
     g = elOf('Мышь');   // move выше пере-отрисовал карту — старый g отвалился
