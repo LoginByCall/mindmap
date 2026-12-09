@@ -82,6 +82,7 @@ const HELP = `# Mind Map
 - Tab / Enter — дочерняя / соседняя ветка
 - Shift+Enter — список под узлом (строка = пункт, «1. » в начале — нумерованный)
 - F2 / Ctrl+Enter — правка, Del — удалить
+- Shift+↑ / Shift+↓ — свернуть / развернуть список под выделенным узлом
 - стрелки — навигация, Alt+стрелки — перемещение
 - Ctrl+E — исходник, Ctrl+P — PDF
 - F1 — справка, «Файл → Обучение» — учебная карта
@@ -340,7 +341,8 @@ function foldAll(v) {
 function setOl(n) { if (n.ol) delete n.ol; else { n.ol = 1; n.children.forEach((c) => { c.kind = 'li'; }); } commit(); }
 function toggleCheck(n) { n.text = n.text.replace(CB_RE, (m, c) => `[${c === ' ' ? 'x' : ' '}] `); commit(); }
 function setCheck(n, on) { n.text = on ? '[ ] ' + n.text : n.text.replace(CB_RE, ''); commit(); }
-function toggleNotes(n) { if (n.notes?.length) { n.notesFold = !n.notesFold; commit(); } }
+function setNotesFold(n, v) { if (n.notes?.length && n.notesFold !== v) { n.notesFold = v; commit(); } }
+function toggleNotes(n) { setNotesFold(n, !n.notesFold); }
 // панельная кнопка «Свернуть/развернуть списки»: состояние списков по карте и массовая свёртка — один commit
 const listsBtn = $('listsBtn');
 const notesStats = () => {
@@ -761,7 +763,9 @@ document.addEventListener('keydown', (e) => {
     : n && {
       Tab: () => addChild(n), Enter: () => (e.shiftKey ? startEdit(n, true) : addSibling(n)), Delete: () => remove(n), F2: () => startEdit(n), ' ': () => toggle(n),
       [nav.parent]: () => p && go(p), [nav.child]: () => n.children.length && !n.fold && go(n.children[0]),
-      [nav.previous]: () => p && go(p.children[p.children.indexOf(n) - 1]), [nav.next]: () => p && go(p.children[p.children.indexOf(n) + 1]),
+      // Shift+стрелка — направленное свёртка/развёртка списка под узлом (идемпотентно), без Shift — соседи
+      [nav.previous]: () => e.shiftKey ? setNotesFold(n, true) : p && go(p.children[p.children.indexOf(n) - 1]),
+      [nav.next]: () => e.shiftKey ? setNotesFold(n, false) : p && go(p.children[p.children.indexOf(n) + 1]),
     }[e.key];
   if (act) { e.preventDefault(); act(); }
 });

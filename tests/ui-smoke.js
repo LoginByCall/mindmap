@@ -198,6 +198,27 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
     ok(noteNodes.every((n) => n.notesFold), 'global collapse folds the mixed state');
     lb.click(); await sleep(600);
     ok(noteNodes.every((n) => !n.notesFold), 'global expand opens every list');
+    // Shift+↑/Shift+↓ — направленное свёртка/развёртка списка выделенного узла: только свой список, повтор ничего не делает и не оставляет undo
+    const A = noteNodes.find((n) => n.text === 'A'), B = noteNodes.find((n) => n.text === 'B');
+    sel = A;
+    key('ArrowUp', { shiftKey: true }); await sleep(600);
+    ok(A.notesFold === true && B.notesFold === false, 'Shift+Up folds only the selected list');
+    let u2 = undo.length;
+    key('ArrowUp', { shiftKey: true }); await sleep(300);
+    ok(A.notesFold === true && undo.length === u2, 'repeat Shift+Up: no change, no undo entry');
+    key('ArrowDown', { shiftKey: true }); await sleep(600);
+    ok(A.notesFold === false && B.notesFold === false, 'Shift+Down expands only the selected list');
+    let u3 = undo.length;
+    key('ArrowDown', { shiftKey: true }); await sleep(300);
+    ok(A.notesFold === false && undo.length === u3, 'repeat Shift+Down: no change, no undo entry');
+    sel = root;
+    key('ArrowUp', { shiftKey: true }); await sleep(300);
+    ok(!A.notesFold && !B.notesFold && undo.length === u3, 'Shift+Up on a node without notes does nothing');
+    // Shift+Enter — редактор списка по-прежнему открывается
+    sel = A; key('Enter', { shiftKey: true }); await sleep(300);
+    ok(editing?.n === A && editing.list === true, 'Shift+Enter opens the list editor');
+    editing.box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(300);
+    ok(!editing, 'Esc closes the list editor');
     // карта без списков — кнопка отключена
     src.value = '# X\n\n- Y\n'; src.dispatchEvent(new Event('input')); await sleep(800);
     ok(lb.disabled && svg.querySelectorAll('g.markmap-node').length === 2, 'lists button disabled on a map without lists');

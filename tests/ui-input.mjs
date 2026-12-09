@@ -252,7 +252,7 @@ try {
   await press('Escape', 'Escape', 27);
 
   // сверка: каждая клавиша из обработчиков есть в справке
-  const keys = ['Tab', 'Enter', 'Shift+Enter', 'F2', 'Ctrl+Enter', 'Delete', 'Пробел', 'Alt+↑', 'Alt+↓', 'Alt+←', 'Alt+→', 'Ctrl+C', 'Ctrl+X', 'Ctrl+V',
+  const keys = ['Tab', 'Enter', 'Shift+Enter', 'F2', 'Ctrl+Enter', 'Delete', 'Пробел', 'Alt+↑', 'Alt+↓', 'Alt+←', 'Alt+→', 'Shift+↑', 'Shift+↓', 'Ctrl+C', 'Ctrl+X', 'Ctrl+V',
     'Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z', 'Esc', 'Ctrl+N', 'Ctrl+O', 'Ctrl+S', 'Ctrl+Shift+S', 'Ctrl+P', 'Ctrl+E', 'Ctrl+=', 'Ctrl+-', 'Ctrl++', 'Ctrl+0', 'F1', 'Ctrl+Q'];
   const missing = await js(`${JSON.stringify(keys)}.filter((k) => ![...help.querySelectorAll('kbd')].some((e) => e.textContent === k))`);
   ok(!missing.length, 'в справке есть все клавиши' + (missing.length ? ': нет ' + missing.join(', ') : ''));
