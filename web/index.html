@@ -52,6 +52,10 @@
   .mm-num { color: var(--muted); font-variant-numeric: tabular-nums; }
   .mm-para { max-width: 24em; padding-bottom: 2px; }
   .mm-cb { cursor: pointer; user-select: none; }
+  .mm-start { font-weight: 700; }
+  .mm-forest-root, .mm-forest-link, .mm-forest-notes > circle { visibility: hidden; }
+  .mm-forest-notes { pointer-events: none; }
+  #map .mm-forest-notes .markmap-foreign > div > div { pointer-events: none; }
   .mm-drop { position: fixed; display: none; pointer-events: none; z-index: 6; border: 2px solid #4e79a7; border-radius: 3px; }
   .mm-drop.before, .mm-drop.after { border-width: 2px 0 0; border-radius: 0; }
   .mm-ghost { position: fixed; pointer-events: none; z-index: 7; padding: 2px 8px; font: 13px sans-serif; color: var(--fg);
@@ -93,6 +97,7 @@
 <div id="bar">
   <button data-cmd="file" id="fileBtn">Файл ▾</button>
   <span class="sep"></span>
+  <button data-cmd="addGraph" id="addGraphBtn">Добавить начальный узел</button>
   <button data-cmd="toggleSrc" id="srcBtn" title="Ctrl+E">Исходник</button>
   <button data-cmd="fit" title="Ctrl+0">Вписать</button>
   <button data-cmd="orientation" id="orientationBtn">Вертикально</button>
@@ -194,6 +199,7 @@
 <script src="vendor/markmap-view.js"></script>
 <script src="mdtree.js"></script>
 <script src="formats.js"></script>
+<script src="radial.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -116,4 +116,11 @@ const ten = { text: 'A', kind: 'h', ol: 9, children: [{ text: 'девять', ki
 assert.ok(serialize(ten).includes('9. девять\n10. десять\n    - x\n'), serialize(ten));
 assert.ok(serialize(parse('# A\n\n- a\n  - b\n')).includes('- a\n  - b\n'), 'маркированный — как раньше');
 
+const forestMd = '# First <!-- markmap: radial -->\n\n- A\n  - Nested\n- B\n\n# Second <!-- markmap: radial -->\n\n- C\n';
+const forest = parse(forestMd);
+assert.deepStrictEqual(forest.children.map((n) => [n.text, n.radial, n.children.map((c) => c.text)]),
+  [['First', true, ['A', 'B']], ['Second', true, ['C']]]);
+assert.strictEqual(serialize(forest), forestMd);
+assert.strictEqual(parse('# Solo <!-- markmap: radial -->').radial, true);
+
 console.log('mdtree: ok');

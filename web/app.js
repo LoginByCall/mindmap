@@ -102,6 +102,12 @@ const HELP = `# Mind Map
 
 let root, file = null, dirty = false, sel = null, clip = null, editing = null;
 let lastMd = '', undo = [], redo = [], parents = new Map();
+const MAX_BRANCHES = 4;
+const isForest = () => root.virtual && root.children.some((n) => n.radial);
+const isTop = (n) => n === root || (isForest() && parents.get(n) === root);
+const isRadial = (n) => n.radial && isTop(n);
+const hasRadial = () => root.radial || isForest();
+const canAdd = (n) => !isRadial(n) || n.children.length < MAX_BRANCHES;
 let recent = [];
 try { recent = JSON.parse(localStorage.recentFiles || '[]'); if (!Array.isArray(recent)) recent = []; } catch { /* хранилище недоступно — история будет только в этой сессии */ }
 function saveRecent() { try { localStorage.recentFiles = JSON.stringify(recent); } catch { /* не запомнится между запусками — не беда */ } }
@@ -163,9 +169,13 @@ mm._relayout = () => {
     })(mm.state.data, 0);
     mm.state.rect = { x1: 0, y1: 0, x2, y2 };   // fit/PDF — по фактическим узлам, а не по дереву вендора
   }
+  layoutGraphs(mm.state.data, mm.options.vertical, mm.state);
   // renderData синхронно после _relayout ставит height = rect.height и cx кружка = width/2 — перебиваем следом
   queueMicrotask(() => {
     full.forEach(([fo, h]) => fo.setAttribute('height', h));
+    mm.g.selectAll('g.markmap-node').classed('mm-forest-root', (d) => d.payload.forest && !d.payload.ref.note && !d.payload.ref.notes?.length)
+      .classed('mm-forest-notes', (d) => d.payload.forest);
+    mm.g.selectAll('.markmap-link').classed('mm-forest-link', (d) => !!d.source.payload.forest);
     if (mm.options.vertical) {
       mm.g.selectAll('g.markmap-node > circle').attr('cx', STEM);   // кружок на стволе, а не внизу по центру
       // левая граница блока — от верха до нижней черты, x = начало нижней черты; внутри g,
@@ -184,7 +194,10 @@ mm._relayout = () => {
         l.setAttribute('y1', 0); l.setAttribute('y2', d.state.rect.height + lw / 2);
         l.setAttribute('stroke', mm.options.color(d)); l.setAttribute('stroke-width', lw);
       });
-    } else mm.g.selectAll('g.markmap-node > g > line.mm-left').each(function () { this.parentNode.remove(); });
+    } else {
+      mm.g.selectAll('g.markmap-node > g > line.mm-left').each(function () { this.parentNode.remove(); });
+      mm.g.selectAll('g.markmap-node > circle').attr('cx', (d) => d.state.mirrored ? 0 : d.state.rect.width);
+    }
   });
 };
 // вендор рисует связи д3-кривой через transition; в вертикальном — заменяем ортогональным путём
@@ -195,9 +208,12 @@ const ortho = (d) => {
 const transition = mm.transition.bind(mm);
 mm.transition = (sel) => {
   const t = transition(sel);
-  if (mm.options.vertical && sel.nodes().some((n) => n.classList && n.classList.contains('markmap-link'))) {
+  if (sel.nodes().some((n) => n.classList?.contains('markmap-link'))) {
     const attr = t.attr.bind(t);
-    t.attr = (name, value) => (name === 'd' ? attr(name, ortho) : attr(name, value));
+    t.attr = (name, value) => name !== 'd' ? attr(name, value) : attr(name, function (d, i, nodes) {
+      if (mm.options.vertical) return ortho(d);
+      return graphLink(d, mm.options.lineWidth) ?? value.call(this, d, i, nodes);
+    });
   }
   return t;
 };
@@ -217,15 +233,15 @@ function notesHtml(n) {
   return `<div class="mm-notes">${para}${items}</div>`;
 }
 const CB_RE = /^\[([ xX])\]\s+/;   // флажок: «- [ ] дело», «- [x] сделано»
-function titleHtml(n, num) {   // num — номер в нумерованном списке родителя
+function titleHtml(n, num, radiant) {
   const cb = n.text.match(CB_RE), on = cb && cb[1] !== ' ';
-  return `<div class="mm-t${on ? ' mm-done' : ''}">` + (num ? `<span class="mm-num">${num}.</span> ` : '')
+  return `<div class="mm-t${on ? ' mm-done' : ''}${radiant ? ' mm-start' : ''}">` + (num ? `<span class="mm-num">${num}.</span> ` : '')
     + (cb ? `<span class="mm-cb" data-cb title="${t('Отметить')}">${on ? '☑' : '☐'}</span> ${html(n.text.slice(cb[0].length))}` : html(n.text)) + '</div>';
 }
 function toINode(n, inh, num) {
-  const color = n.color || inh;
-  return { content: titleHtml(n, num) + notesHtml(n), children: n.children.map((c, i) => toINode(c, color, n.ol && n.ol + i)),
-    payload: { ref: n, fold: n.fold && n.children.length ? 1 : 0, color } };
+  const color = n.color || inh, radial = isRadial(n), forest = n === root && isForest();
+  return { content: titleHtml(n, num, radial) + notesHtml(n), children: n.children.map((c, i) => toINode(c, color, n.ol && n.ol + i)),
+    payload: { ref: n, fold: !forest && n.fold && n.children.length ? 1 : 0, color, radial, forest } };
 }
 async function draw(fit) {
   parents = new Map();
@@ -259,7 +275,7 @@ let srcTimer;
 function flushSrc() {
   clearTimeout(srcTimer);
   if (src.value === lastMd) return;
-  undo.push(lastMd); redo = []; lastMd = src.value; root = mdtree.parse(lastMd); sel = null; setDirty(true); draw();
+  undo.push(lastMd); redo = []; lastMd = src.value; root = mdtree.parse(lastMd); sel = null; setDirty(true); return draw();
 }
 src.addEventListener('input', () => { clearTimeout(srcTimer); srcTimer = setTimeout(flushSrc, 300); });
 // граница исходник | карта: тянуть мышью; исходнику ≥ 120px, карте ≥ 200px; ширина запоминается (localStorage)
@@ -305,15 +321,38 @@ async function added(c) {
   const d = findD(c); if (d) await mm.ensureVisible(d);
   startEdit(c);
 }
-function addChild(n) { const c = newNode(); n.children.push(c); n.fold = false; added(c); }
+async function addGraph() {
+  await flushSrc();
+  const n = { text: t('Новый начальный узел'), kind: 'h', radial: true, children: [] };
+  if (root.virtual && !root.children.length && !root.note && !root.notes?.length) {
+    if (root.front) n.front = root.front;
+    root = n;
+  } else {
+    if (!root.virtual) {
+      const { front } = root; delete root.front;
+      root = { text: '', kind: 'h', virtual: true, front, children: [root] };
+    }
+    root.children.push(n);
+  }
+  return added(n);
+}
+function addChild(n) {
+  if (!canAdd(n)) return;
+  const c = newNode(); n.children.push(c); n.fold = false; return added(c);
+}
 function addSibling(n) {
-  const p = parents.get(n); if (!p) return addChild(n);
+  if (isTop(n)) return addChild(n);
+  const p = parents.get(n); if (!canAdd(p)) return;
   const c = newNode(n.kind === 'h' ? 'h' : 'li');
   p.children.splice(p.children.indexOf(n) + 1, 0, c); added(c);
 }
 function remove(n) {
   const p = parents.get(n); if (!p) return;
   const i = p.children.indexOf(n); p.children.splice(i, 1);
+  if (p === root && root.virtual && root.children.length === 1 && !root.note && !root.notes?.length) {
+    const only = root.children[0];
+    if (only.kind !== 'p') { if (root.front) only.front = root.front; root = only; }
+  }
   sel = p.children[i] || p.children[i - 1] || p; commit();
 }
 function move(n, dir) {
@@ -323,12 +362,12 @@ function move(n, dir) {
   [p.children[i], p.children[j]] = [p.children[j], p.children[i]]; commit();
 }
 function outdent(n) {
-  const p = parents.get(n), g = p && parents.get(p); if (!g) return;
+  const p = parents.get(n), g = p && parents.get(p); if (!g || isTop(p) || !canAdd(g)) return;
   p.children.splice(p.children.indexOf(n), 1); g.children.splice(g.children.indexOf(p) + 1, 0, n); commit();
 }
 function indent(n) {
-  const p = parents.get(n); if (!p) return;
-  const i = p.children.indexOf(n), prev = p.children[i - 1]; if (!prev) return;
+  const p = parents.get(n); if (!p || isTop(n)) return;
+  const i = p.children.indexOf(n), prev = p.children[i - 1]; if (!prev || !canAdd(prev)) return;
   p.children.splice(i, 1); prev.children.push(n); prev.fold = false; commit();
 }
 function setColor(n, c) { if (c) n.color = c; else delete n.color; commit(); }
@@ -361,7 +400,7 @@ function updateListsBtn() {
 }
 const copy = (n) => { clip = structuredClone(n); };
 const cut = (n) => { copy(n); remove(n); };
-function paste(n) { if (!clip) return; const c = structuredClone(clip); n.children.push(c); n.fold = false; sel = c; commit(); }
+function paste(n) { if (!clip || !canAdd(n)) return; const c = structuredClone(clip); delete c.radial; if (clip.radial) c.kind = 'li'; n.children.push(c); n.fold = false; sel = c; commit(); }
 function pickColor(n) {
   const inp = Object.assign(document.createElement('input'), { type: 'color', value: n.color || '#4e79a7' });
   inp.addEventListener('change', () => setColor(n, inp.value));
@@ -449,7 +488,8 @@ async function followLink(href) {
 let imgTimer;
 svg.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') { clearTimeout(imgTimer); imgTimer = setTimeout(() => mm.renderData(), 50); } }, true);
 // брошенный файл/ссылка -> дочерняя ветка-ссылка; путь внутри папки карты — относительный
-window.dropUris = (uris, n = sel || root) => {
+window.dropUris = (uris, n = sel || defaultDropTarget()) => {
+  if (!n || !uris.length || !canAdd(n)) return;
   const dir = file?.path?.slice(0, file.path.lastIndexOf('/') + 1);
   for (const u of uris) {
     let text = `<${u}>`;
@@ -459,16 +499,18 @@ window.dropUris = (uris, n = sel || root) => {
       text = (/\.(png|jpe?g|gif|webp|svg)$/i.test(p) ? '!' : '') + `[${name}](${href})`;
     }
     n.children.push({ text, kind: 'li', children: [] });
+    if (!canAdd(n)) break;
   }
   n.fold = false; sel = n.children.at(-1); commit();
 };
+const defaultDropTarget = () => isForest() ? root.children[0] : root;
 document.addEventListener('dragover', (e) => { if (e.target !== src) e.preventDefault(); });
 document.addEventListener('drop', (e) => {
   if (e.target === src) return;
   e.preventDefault();
   const uris = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain')).split(/\r?\n/)
     .map((l) => l.trim()).filter((l) => /^[a-z][\w+.-]*:\S+$/i.test(l));
-  if (uris.length) dropUris(uris, nodeAt(e) || root);
+  if (uris.length) dropUris(uris, nodeAt(e) || defaultDropTarget());
 });
 
 // ---------- мышь ----------
@@ -506,7 +548,7 @@ const mark = document.body.appendChild(div('mm-drop'));
 svg.addEventListener('mousedown', (e) => {
   noClick = false;
   if (e.button !== 0 || editing || !e.target.closest('foreignObject') || e.target.closest('a, [data-nt], [data-cb]')) return;
-  const n = nodeAt(e); if (!n || !parents.get(n)) return;   // корень не таскается — за него двигается полотно
+  const n = nodeAt(e); if (!n || isTop(n)) return;   // за начальный узел двигается полотно
   e.stopPropagation();   // не отдавать d3-zoom: за ветку тащится ветка, а не полотно
   drag = { n, x: e.clientX, y: e.clientY };
 }, true);
@@ -516,7 +558,9 @@ function dropAt(e) {
   for (let x = t; x; x = parents.get(x)) if (x === drag.n) return null;   // в себя и в своих потомков нельзя
   const r = g.querySelector('.mm-t').getBoundingClientRect();
   const k = (e.clientY - r.top) / r.height;
-  const where = !parents.get(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
+  const where = isTop(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
+  const dest = where === 'in' ? t : parents.get(t);
+  if (dest !== parents.get(drag.n) && !canAdd(dest)) return null;
   const fo = g.querySelector('foreignObject').getBoundingClientRect();
   const edge = where === 'before' ? r.top - 3 : fo.bottom + 1;
   Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
@@ -582,8 +626,8 @@ function nodeMenu(n) {
     s.onclick = () => { hideMenu(); setColor(n, c); }; sw.append(s);
   }
   return [
-    { t: t('Добавить дочернюю ветку'), k: 'Tab', f: () => addChild(n) },
-    { t: t('Добавить соседнюю ветку'), k: 'Enter', f: () => addSibling(n), dis: !p },
+    { t: t('Добавить дочернюю ветку'), k: 'Tab', f: () => addChild(n), dis: !canAdd(n) },
+    { t: t('Добавить соседнюю ветку'), k: 'Enter', f: () => addSibling(n), dis: isTop(n) || !canAdd(p) },
     { t: t('Переименовать'), k: 'F2', f: () => startEdit(n) },
     { t: n.notes?.length ? t('Изменить список') : t('Добавить список'), k: 'Shift+Enter', f: () => startEdit(n, true) },
     { t: n.notesFold ? t('Развернуть список') : t('Свернуть список'), f: () => toggleNotes(n), dis: !n.notes?.length },
@@ -598,12 +642,12 @@ function nodeMenu(n) {
     { t: n.fold ? t('Развернуть') : t('Свернуть'), k: t('Пробел'), f: () => toggle(n), dis: !n.children.length },
     { t: t('Переместить вверх'), k: 'Alt+↑', f: () => move(n, -1), dis: i <= 0 },
     { t: t('Переместить вниз'), k: 'Alt+↓', f: () => move(n, 1), dis: !p || i === p.children.length - 1 },
-    { t: t('Повысить уровень'), k: 'Alt+←', f: () => outdent(n), dis: !p || !parents.get(p) },
-    { t: t('Понизить уровень'), k: 'Alt+→', f: () => indent(n), dis: i <= 0 },
+    { t: t('Повысить уровень'), k: 'Alt+←', f: () => outdent(n), dis: !p || isTop(p) || !canAdd(parents.get(p)) },
+    { t: t('Понизить уровень'), k: 'Alt+→', f: () => indent(n), dis: isTop(n) || i <= 0 || !canAdd(p.children[i - 1]) },
     '-',
     { t: t('Копировать ветку'), k: 'Ctrl+C', f: () => copy(n) },
     { t: t('Вырезать ветку'), k: 'Ctrl+X', f: () => cut(n), dis: !p },
-    { t: t('Вставить как дочернюю'), k: 'Ctrl+V', f: () => paste(n), dis: !clip },
+    { t: t('Вставить как дочернюю'), k: 'Ctrl+V', f: () => paste(n), dis: !clip || !canAdd(n) },
     '-',
     { t: t('Удалить ветку'), k: 'Del', f: () => remove(n), dis: !p },
   ];
@@ -643,6 +687,7 @@ const fileMenu = () => [
   { t: t('Выход'), k: 'Ctrl+Q', f: cmds.quit },
 ];
 const canvasMenu = () => [
+  { t: t('Добавить начальный узел'), f: addGraph },
   { t: t('Вписать в окно'), k: 'Ctrl+0', f: cmds.fit },
   { t: t('Развернуть всё'), f: () => foldAll(false) },
   { t: t('Свернуть всё'), f: () => foldAll(true) },
@@ -676,6 +721,7 @@ window.addEventListener('blur', hideMenu);
 const confirmDiscard = async () => !dirty || await bridge.call('confirm', { text: t('Несохранённые изменения будут потеряны. Продолжить?') });
 async function write(path) {
   flushSrc();
+  if (formats[extOf(path)] && hasRadial()) return bridge.call('error', { text: t('Карты с начальными узлами сохраняются в Markdown (.mm.md).') });
   const f = formats[extOf(path)], data = f ? f.write(toTree(root)) : new TextEncoder().encode(lastMd);
   const r = await bridge.call('save', { path, data: formats.b64(data) });
   if (r) { file = r; setDirty(false); rememberFile(r); }
@@ -697,10 +743,15 @@ async function exportPdf(path) {
   $('print').replaceChildren();
 }
 const cmds = {
-  async new() { if (await confirmDiscard()) loadMd(`# ${t('Новая карта')}\n\n- ${t('Идея')} 1\n- ${t('Идея')} 2\n`, null); },
+  async new() { if (await confirmDiscard()) loadMd(`# ${t('Новая карта')} <!-- markmap: radial -->\n`, null); },
+  addGraph,
   async open() { if (!(await confirmDiscard())) return; const r = await bridge.call('open'); if (r) loadFile(r); },
-  async save() { if (file) await write(file.path); else await cmds.saveAs(); },
-  async saveAs() { const p = await bridge.call('save_dialog', { name: file?.name || 'mindmap.mm.md' }); if (p) await write(p); },
+  async save() { await flushSrc(); if (file && !(hasRadial() && formats[extOf(file.path)])) await write(file.path); else await cmds.saveAs(); },
+  async saveAs() {
+    await flushSrc();
+    const name = (hasRadial() && formats[extOf(file?.path || '')]) ? file.name.replace(/\.[^.]+$/, '.mm.md') : file?.name || 'mindmap.mm.md';
+    const p = await bridge.call('save_dialog', { name }); if (p) await write(p);
+  },
   pdf: () => exportPdf(null),
   async orientation() {
     const vertical = !mm.options.vertical;
@@ -754,6 +805,7 @@ document.addEventListener('keydown', (e) => {
     if (m) { e.preventDefault(); m(); return; }
   }
   if (e.target === src || editing) return;   // в текстовых полях — штатное поведение
+  if (e.target === $('addGraphBtn') && !c && !e.altKey && ['Enter', ' '].includes(e.key)) return;
   const n = sel, p = n && parents.get(n);
   const nav = { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]
@@ -762,7 +814,7 @@ document.addEventListener('keydown', (e) => {
     }[e.key]
     : n && {
       Tab: () => addChild(n), Enter: () => (e.shiftKey ? startEdit(n, true) : addSibling(n)), Delete: () => remove(n), F2: () => startEdit(n), ' ': () => toggle(n),
-      [nav.parent]: () => p && go(p), [nav.child]: () => n.children.length && !n.fold && go(n.children[0]),
+      [nav.parent]: () => !isTop(n) && p && go(p), [nav.child]: () => n.children.length && !n.fold && go(n.children[0]),
       // Shift+стрелка — направленное свёртка/развёртка списка под узлом (идемпотентно), без Shift — соседи
       [nav.previous]: () => e.shiftKey ? setNotesFold(n, true) : p && go(p.children[p.children.indexOf(n) - 1]),
       [nav.next]: () => e.shiftKey ? setNotesFold(n, false) : p && go(p.children[p.children.indexOf(n) + 1]),

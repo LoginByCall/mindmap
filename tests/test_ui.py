@@ -30,4 +30,4 @@ def run(check, mac=False):
     return 'ALL PASSED' in lines
 
 
-sys.exit(0 if run('ui-smoke.js') & run('ui-mac.js', mac=True) else 1)
+sys.exit(0 if run('ui-smoke.js') & run('ui-graphs.js') & run('ui-mac.js', mac=True) else 1)

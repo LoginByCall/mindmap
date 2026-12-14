@@ -7,6 +7,7 @@
 (function (exp) {
   const COLOR_RE = /\s*<!--\s*color:\s*([^>]*?)\s*-->/;
   const FOLD_RE = /\s*<!--\s*markmap:\s*fold\s*-->/;
+  const RADIAL_RE = /\s*<!--\s*markmap:\s*radial\s*-->/;
   const NFOLD_RE = /\s*<!--\s*notes:\s*fold\s*-->/;
   const QUOTE_RE = /^(\s*)>\s?(.*)$/;
   const H_RE = /^(#{1,6})\s+(.*)$/;
@@ -22,6 +23,7 @@
     const c = t.match(COLOR_RE);
     if (c) { n.color = c[1]; t = t.replace(COLOR_RE, ''); }
     if (FOLD_RE.test(t)) { n.fold = true; t = t.replace(FOLD_RE, ''); }
+    if (kind === 'h' && RADIAL_RE.test(t)) { n.radial = true; t = t.replace(RADIAL_RE, ''); }
     if (NFOLD_RE.test(t)) { n.notesFold = true; t = t.replace(NFOLD_RE, ''); }
     n.text = t.trim();
     return n;
@@ -104,6 +106,7 @@
     let [first, ...rest] = n.text.split('\n');
     if (n.color) first += ` <!-- color: ${n.color} -->`;
     if (n.fold && n.children.length) first += ' <!-- markmap: fold -->';
+    if (n.radial) first += ' <!-- markmap: radial -->';
     if (n.notesFold && n.notes?.length) first += ' <!-- notes: fold -->';
     return [first, ...rest].join('\n');
   }
