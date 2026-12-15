@@ -283,6 +283,31 @@ try {
   await cdp('Page.reload'); await sleep(1500);
   await js(`cmds.toggleSrc()`); await sleep(300);
   ok(Math.abs(await js(`src.getBoundingClientRect().width`) - w1) <= 1, 'ширина исходника запомнилась после перезагрузки');
+
+  // Кусты: два последовательных переноса настоящей мышью из одного уровня, как в карте Spartaphone.
+  await js(`cmds.toggleSrc(); loadMd('# Spartaphone\\n\\n- Понятия\\n  - Подробности\\n- Круги\\n- Сферы\\n- Расписание\\n', null)`);
+  await sleep(700);
+  async function toBush(name, selector, rays) {
+    const from = await at(name, '.mm-t');
+    await mouse('mousePressed', ...from);
+    const moveToPoint = (x, y) => cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x, y });
+    await moveToPoint(from[0] - 7, from[1] + 2);
+    const dest = await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await moveToPoint(...dest);
+    ok(await js(`document.querySelector('${selector}').classList.contains('active') && document.querySelectorAll('.mm-bush-ray:not([hidden])').length === ${rays}`),
+      'подсветка совпадает с будущей раскладкой для «' + name + '»');
+    await mouse('mouseReleased', ...dest);
+    await sleep(600);
+  }
+  await toBush('Расписание', '.mm-bush-zone.new', 2);
+  ok(await js(`root.children.map((n) => n.bush).join() === '0,0,0,1' && findD(root.children[3]).state.rect.x < findD(root).state.rect.x`),
+    '«Расписание» перетащено влево, три другие ветки остались справа');
+  await toBush('Сферы', '.mm-bush-zone.new', 3);
+  ok(await js(`root.children.map((n) => n.bush).join() === '0,0,2,1' && root.children[0].children[0].text === 'Подробности'`),
+    '«Сферы» выделены в третий куст; четыре прямые ветки и потомок сохранены');
+  await toBush('Сферы', '.mm-bush-zone:not(.new)', 2);
+  ok(await js(`root.children.map((n) => n.bush).join() === '0,0,0,1' && !document.querySelector('.mm-bush-zone')`),
+    'перенос в существующий куст удаляет опустевший куст и закрывает подсветку');
 } catch (e) { console.log('FAIL ' + e.stack); fails++; }
 chrome.kill();
 await sleep(300);

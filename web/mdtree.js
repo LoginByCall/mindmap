@@ -1,4 +1,4 @@
-// Markdown <-> дерево. Узел: {text, kind: 'h'|'li'|'p', color?, fold?, notes?: [строки], notesFold?, children[]}.
+// Markdown <-> дерево. Узел: {text, kind: 'h'|'li'|'p', bush?, color?, fold?, notes?: [строки], notesFold?, children[]}.
 // Структуру дают заголовки, пункты списков и абзацы (как в markmap).
 // Цвет ветки хранится комментарием <!-- color: #hex -->, свёртка — штатным <!-- markmap: fold -->.
 // Список под названием узла (notes) — цитата «> - пункт» сразу под узлом, свёрнут — <!-- notes: fold -->.
@@ -6,6 +6,7 @@
 // Заметка (note, абзац) — строки цитаты без маркера «> текст», в файле перед списком.
 (function (exp) {
   const COLOR_RE = /\s*<!--\s*color:\s*([^>]*?)\s*-->/;
+  const BUSH_RE = /\s*<!--\s*markmap:\s*bush:\s*([0-3])\s*-->/;
   const FOLD_RE = /\s*<!--\s*markmap:\s*fold\s*-->/;
   const RADIAL_RE = /\s*<!--\s*markmap:\s*radial\s*-->/;
   const NFOLD_RE = /\s*<!--\s*notes:\s*fold\s*-->/;
@@ -21,6 +22,8 @@
     const n = { text: '', kind, children: [] };
     let t = raw;
     const c = t.match(COLOR_RE);
+    const b = t.match(BUSH_RE);
+    if (b) { n.bush = +b[1]; t = t.replace(BUSH_RE, ''); }
     if (c) { n.color = c[1]; t = t.replace(COLOR_RE, ''); }
     if (FOLD_RE.test(t)) { n.fold = true; t = t.replace(FOLD_RE, ''); }
     if (kind === 'h' && RADIAL_RE.test(t)) { n.radial = true; t = t.replace(RADIAL_RE, ''); }
@@ -107,6 +110,7 @@
     if (n.color) first += ` <!-- color: ${n.color} -->`;
     if (n.fold && n.children.length) first += ' <!-- markmap: fold -->';
     if (n.radial) first += ' <!-- markmap: radial -->';
+    if (n.bush != null) first += ` <!-- markmap: bush: ${n.bush} -->`;
     if (n.notesFold && n.notes?.length) first += ' <!-- notes: fold -->';
     return [first, ...rest].join('\n');
   }

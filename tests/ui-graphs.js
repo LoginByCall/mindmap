@@ -24,34 +24,43 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
   try {
     await pause(800);
     mm.setOptions({ duration: 0 });
+    await loadMd('# Legacy <!-- markmap: radial -->\n\n- East\n- West\n', null);
+    await pause();
+    check(near(direction(center(title('Legacy')), center(title('East'))), 0)
+      && near(direction(center(title('Legacy')), center(title('West'))), 180), 'older radial maps keep their original directions');
     await loadMd('# Existing\n\n- Legacy branch\n', null);
     $('addGraphBtn').click(); await nameEdit('First');
     context(svg); item('Добавить начальный узел').click(); await nameEdit('Second');
     check(title('Existing') && title('First') && title('Second') && paths().length === 1, 'separate graphs have no connecting links');
 
     clickTitle('Second'); press('Tab'); await nameEdit('Independent branch');
-    const expected = [[0], [0, 180], [0, 120, 240], [0, 90, 180, 270]];
-    for (let i = 0; i < expected.length; i++) {
-      clickTitle('First'); press('Tab'); await nameEdit('Branch ' + (i + 1));
-      const rays = paths().filter((p) => p.__data__.source.payload.ref.text === 'First');
-      const actual = expected[i].map((_, j) => {
-        const child = title('Branch ' + (j + 1));
-        const ray = rays.find((p) => p.__data__.target.payload.ref.text === child?.textContent);
-        return [child && direction(center(title('First')), center(child)),
-          ray && direction(ray.getPointAtLength(0), ray.getPointAtLength(ray.getTotalLength()))];
-      });
-      check(rays.length === i + 1 && actual.every((pair, j) => pair.every((a) => a != null && near(a, expected[i][j]))),
-        `branch placement and visible links at ${expected[i].join('/')} degrees (${rays.length} links, ${actual.map((pair) => pair.map(Math.round).join('/')).join(' ')} node/link)`);
+    for (let i = 1; i <= 5; i++) {
+      clickTitle('First'); press('Tab'); await nameEdit('Branch ' + i);
     }
-    context(title('First'));
-    check(item('Добавить дочернюю ветку').classList.contains('dis'), 'fifth branch disabled in menu');
+    const radials = ['Branch 3', 'Branch 4', 'Branch 5'];
+    for (let i = 0; i < radials.length; i++) {
+      context(title(radials[i])); item('Выделить в отдельный куст').click(); await pause();
+      const expected = [[180], [120, 240], [90, 180, 270]][i];
+      check(expected.every((a, j) => near(direction(center(title('First')), center(title(radials[j]))), a)),
+        `singleton bushes at ${expected.join('/')} degrees`);
+    }
+    context(title('Branch 2'));
+    check(item('Выделить в отдельный куст').classList.contains('dis'), 'fifth bush disabled, fifth branch allowed');
     const full = src.value;
-    press('Tab'); press('Enter');
-    clickTitle('Branch 1'); press('Enter');
-    dropUris(['https://example.org/'], root.children.find((n) => n.text === 'First'));
-    clickTitle('Second'); press('c', document, { ctrlKey: true });
-    clickTitle('First'); press('v', document, { ctrlKey: true });
-    check(!editing && src.value === full, 'fifth branch blocked by keys, paste and URL drop');
+    item('Выделить в отдельный куст').click();
+    await pause();
+    check(src.value === full, 'fifth bush is not created');
+    clickTitle('Branch 3'); press('F10', document, { shiftKey: true });
+    const merge = document.activeElement;
+    check(merge.firstChild.textContent.startsWith('Перенести в куст: 1'), 'keyboard menu can move a branch into another bush');
+    press('Enter', merge); await pause();
+    const doc = mdtree.parse(src.value), first = doc.children.find((n) => n.text === 'First');
+    check(first.children.length === 5 && first.children[0].bush === first.children[2].bush
+      && near(direction(center(title('First')), center(title('Branch 4'))), 120)
+      && near(direction(center(title('First')), center(title('Branch 5'))), 240), 'merging the last branch from a bush keeps the hierarchy and restores 120 degrees');
+    const east = paths().filter((p) => ['Branch 1', 'Branch 2', 'Branch 3'].includes(p.__data__.target.payload.ref.text));
+    const origins = east.map((p) => p.getPointAtLength(0).x).sort((a, b) => a - b);
+    check(origins.length === 3 && origins[0] < origins[1] && origins[1] === origins[2], 'three direct branches share one visible east trunk');
     clickTitle('Branch 1'); press('Tab'); await nameEdit('Descendant');
     check(paths().some((p) => p.__data__.source.payload.ref.text === 'Branch 1' && p.__data__.target.payload.ref.text === 'Descendant'), 'branches still accept descendants');
     press('z', document, { ctrlKey: true }); await pause();
@@ -65,11 +74,12 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     const bytes = calls.find(([cmd]) => cmd === 'save')?.[1].data;
     check(calls[0][0] === 'error' && bytes && new TextDecoder().decode(formats.unb64(bytes)) === saved, 'save preserves the forest in Markdown and rejects lossy formats');
     await loadFile({ path: '/tmp/map.mm.md', name: 'map.mm.md', data: bytes }); await pause();
-    check(title('Descendant') && title('Independent branch') && paths().length === 7, 'reopening retains roots, branches and descendants');
+    check(title('Descendant') && title('Independent branch') && paths().length === 8
+      && near(direction(center(title('First')), center(title('Branch 4'))), 120), 'reopening retains roots, bush angles and descendants');
     const bounds = [...svg.querySelectorAll('.mm-t')].filter((e) => getComputedStyle(e).visibility !== 'hidden').map((e) => e.getBoundingClientRect());
     check(bounds.every((a, i) => bounds.slice(i + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)), 'separate graph blocks and node titles do not overlap');
     await cmds.orientation(); await pause();
-    check(center(title('Branch 3')).y > center(title('First')).y && paths().length === 7, 'vertical view remains an outline with no links between graphs');
+    check(center(title('Branch 3')).y > center(title('First')).y && paths().length === 8, 'vertical view remains an outline with no links between graphs');
     await cmds.orientation(); await pause();
     clickTitle('Second'); press('Delete'); await pause();
     check(!title('Second') && !title('Independent branch') && title('First'), 'removing one graph does not affect the others');

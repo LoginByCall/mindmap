@@ -123,4 +123,11 @@ assert.deepStrictEqual(forest.children.map((n) => [n.text, n.radial, n.children.
 assert.strictEqual(serialize(forest), forestMd);
 assert.strictEqual(parse('# Solo <!-- markmap: radial -->').radial, true);
 
+const bushesMd = '# Example <!-- markmap: radial -->\n\n- P <!-- markmap: bush: 0 -->\n  - Nested\n- Q <!-- markmap: bush: 0 -->\n- R <!-- markmap: bush: 3 -->\n';
+const grouped = parse(bushesMd);
+assert.deepStrictEqual(grouped.children.map((n) => [n.text, n.bush]), [['P', 0], ['Q', 0], ['R', 3]]);
+assert.strictEqual(grouped.children[0].children[0].text, 'Nested');
+assert.strictEqual(serialize(grouped), bushesMd);
+assert.strictEqual(parse('# Root\n- A <!-- markmap: bush: 4 -->').children[0].bush, undefined);
+
 console.log('mdtree: ok');

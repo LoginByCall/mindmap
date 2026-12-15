@@ -102,12 +102,19 @@ const HELP = `# Mind Map
 
 let root, file = null, dirty = false, sel = null, clip = null, editing = null;
 let lastMd = '', undo = [], redo = [], parents = new Map();
-const MAX_BRANCHES = 4;
+const MAX_BUSHES = 4;
 const isForest = () => root.virtual && root.children.some((n) => n.radial);
 const isTop = (n) => n === root || (isForest() && parents.get(n) === root);
 const isRadial = (n) => n.radial && isTop(n);
 const hasRadial = () => root.radial || isForest();
-const canAdd = (n) => !isRadial(n) || n.children.length < MAX_BRANCHES;
+const bushParent = (n) => { const p = parents.get(n); return p?.kind === 'h' && !p.virtual && isTop(p) ? p : null; };
+const implicitBushes = (n) => n.radial && !n.children.some((c) => c.bush != null);
+const bushId = (n, i, implicit) => n.bush ?? (implicit ? Math.min(i, MAX_BUSHES - 1) : 0);
+function bushes(p) {
+  const groups = Array.from({ length: MAX_BUSHES }, () => []), implicit = implicitBushes(p);
+  p.children.forEach((n, i) => groups[bushId(n, i, implicit)].push(n));
+  return groups.filter((g) => g.length);
+}
 let recent = [];
 try { recent = JSON.parse(localStorage.recentFiles || '[]'); if (!Array.isArray(recent)) recent = []; } catch { /* хранилище недоступно — история будет только в этой сессии */ }
 function saveRecent() { try { localStorage.recentFiles = JSON.stringify(recent); } catch { /* не запомнится между запусками — не беда */ } }
@@ -238,10 +245,12 @@ function titleHtml(n, num, radiant) {
   return `<div class="mm-t${on ? ' mm-done' : ''}${radiant ? ' mm-start' : ''}">` + (num ? `<span class="mm-num">${num}.</span> ` : '')
     + (cb ? `<span class="mm-cb" data-cb title="${t('Отметить')}">${on ? '☑' : '☐'}</span> ${html(n.text.slice(cb[0].length))}` : html(n.text)) + '</div>';
 }
-function toINode(n, inh, num) {
+function toINode(n, inh, num, bush) {
   const color = n.color || inh, radial = isRadial(n), forest = n === root && isForest();
-  return { content: titleHtml(n, num, radial) + notesHtml(n), children: n.children.map((c, i) => toINode(c, color, n.ol && n.ol + i)),
-    payload: { ref: n, fold: !forest && n.fold && n.children.length ? 1 : 0, color, radial, forest } };
+  const implicit = radial && implicitBushes(n);
+  const children = n.children.map((c, i) => toINode(c, color, n.ol && n.ol + i, radial ? bushId(c, i, implicit) : undefined));
+  return { content: titleHtml(n, num, radial) + notesHtml(n), children,
+    payload: { ref: n, fold: !forest && n.fold && n.children.length ? 1 : 0, color, radial, forest, bush } };
 }
 async function draw(fit) {
   parents = new Map();
@@ -336,15 +345,20 @@ async function addGraph() {
   }
   return added(n);
 }
+function insertBranch(p, n, peer, index = p.children.length) {
+  if (isRadial(p)) {
+    if (implicitBushes(p)) p.children.forEach((c, i) => { c.bush = bushId(c, i, true); });
+    n.bush = (peer || p.children[0])?.bush ?? 0;
+  } else delete n.bush;
+  p.children.splice(index, 0, n);
+}
 function addChild(n) {
-  if (!canAdd(n)) return;
-  const c = newNode(); n.children.push(c); n.fold = false; return added(c);
+  const c = newNode(); insertBranch(n, c); n.fold = false; return added(c);
 }
 function addSibling(n) {
   if (isTop(n)) return addChild(n);
-  const p = parents.get(n); if (!canAdd(p)) return;
-  const c = newNode(n.kind === 'h' ? 'h' : 'li');
-  p.children.splice(p.children.indexOf(n) + 1, 0, c); added(c);
+  const p = parents.get(n), c = newNode(n.kind === 'h' ? 'h' : 'li');
+  insertBranch(p, c, n, p.children.indexOf(n) + 1); added(c);
 }
 function remove(n) {
   const p = parents.get(n); if (!p) return;
@@ -362,13 +376,29 @@ function move(n, dir) {
   [p.children[i], p.children[j]] = [p.children[j], p.children[i]]; commit();
 }
 function outdent(n) {
-  const p = parents.get(n), g = p && parents.get(p); if (!g || isTop(p) || !canAdd(g)) return;
-  p.children.splice(p.children.indexOf(n), 1); g.children.splice(g.children.indexOf(p) + 1, 0, n); commit();
+  const p = parents.get(n), g = p && parents.get(p); if (!g || isTop(p)) return;
+  p.children.splice(p.children.indexOf(n), 1); insertBranch(g, n, p, g.children.indexOf(p) + 1); commit();
 }
 function indent(n) {
   const p = parents.get(n); if (!p || isTop(n)) return;
-  const i = p.children.indexOf(n), prev = p.children[i - 1]; if (!prev || !canAdd(prev)) return;
-  p.children.splice(i, 1); prev.children.push(n); prev.fold = false; commit();
+  const i = p.children.indexOf(n), prev = p.children[i - 1]; if (!prev) return;
+  p.children.splice(i, 1); insertBranch(prev, n); prev.fold = false; commit();
+}
+function planBushMove(groups, n, dest) {
+  const from = groups.findIndex((group) => group.includes(n));
+  const to = dest ? groups.findIndex((group) => group.includes(dest)) : groups.length;
+  if (from < 0 || to < 0 || from === to || (!dest && (to >= MAX_BUSHES || groups[from].length < 2))) return null;
+  const next = groups.map((group) => group.filter((c) => c !== n));
+  if (dest) next[to].push(n); else next.push([n]);
+  return next.filter((group) => group.length);
+}
+async function changeBush(n, dest) {
+  const p = bushParent(n); if (!p) return;
+  const next = planBushMove(bushes(p), n, dest); if (!next) return;
+  p.radial = true;
+  next.forEach((group, i) => group.forEach((c) => { c.bush = i; }));
+  sel = n; await commit();
+  const d = findD(n); if (sel === n && d) await mm.ensureVisible(d);
 }
 function setColor(n, c) { if (c) n.color = c; else delete n.color; commit(); }
 function toggle(n) { if (n.children.length) { n.fold = !n.fold; commit(); } }
@@ -400,7 +430,7 @@ function updateListsBtn() {
 }
 const copy = (n) => { clip = structuredClone(n); };
 const cut = (n) => { copy(n); remove(n); };
-function paste(n) { if (!clip || !canAdd(n)) return; const c = structuredClone(clip); delete c.radial; if (clip.radial) c.kind = 'li'; n.children.push(c); n.fold = false; sel = c; commit(); }
+function paste(n) { if (!clip) return; const c = structuredClone(clip); delete c.radial; if (clip.radial) c.kind = 'li'; insertBranch(n, c); n.fold = false; sel = c; commit(); }
 function pickColor(n) {
   const inp = Object.assign(document.createElement('input'), { type: 'color', value: n.color || '#4e79a7' });
   inp.addEventListener('change', () => setColor(n, inp.value));
@@ -489,7 +519,7 @@ let imgTimer;
 svg.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') { clearTimeout(imgTimer); imgTimer = setTimeout(() => mm.renderData(), 50); } }, true);
 // брошенный файл/ссылка -> дочерняя ветка-ссылка; путь внутри папки карты — относительный
 window.dropUris = (uris, n = sel || defaultDropTarget()) => {
-  if (!n || !uris.length || !canAdd(n)) return;
+  if (!n || !uris.length) return;
   const dir = file?.path?.slice(0, file.path.lastIndexOf('/') + 1);
   for (const u of uris) {
     let text = `<${u}>`;
@@ -498,8 +528,7 @@ window.dropUris = (uris, n = sel || defaultDropTarget()) => {
       const name = (p.split('/').filter(Boolean).pop() || p).replace(/[[\]]/g, '\\$&'), href = /[\s()<>]/.test(rel) ? `<${rel}>` : rel;
       text = (/\.(png|jpe?g|gif|webp|svg)$/i.test(p) ? '!' : '') + `[${name}](${href})`;
     }
-    n.children.push({ text, kind: 'li', children: [] });
-    if (!canAdd(n)) break;
+    insertBranch(n, { text, kind: 'li', children: [] });
   }
   n.fold = false; sel = n.children.at(-1); commit();
 };
@@ -545,6 +574,56 @@ svg.addEventListener('contextmenu', (e) => {
 // первая треть названия цели по оси соседних веток — вставить перед ней, последняя — после, середина — дочерней
 let drag = null, noClick = false;
 const mark = document.body.appendChild(div('mm-drop'));
+const bushOverlay = document.body.appendChild(div('mm-bush-overlay'));
+function beginBushDrag() {
+  const p = bushParent(drag.n);
+  if (!p || mm.options.vertical) return;
+  const groups = bushes(p), zones = [];
+  groups.forEach((group, i) => {
+    const dest = group[0], next = planBushMove(groups, drag.n, dest);
+    if (next) zones.push({ dest, next, direction: RADIAL_DIRECTIONS[groups.length][i], label: `${t('Куст')} ${i + 1}` });
+  });
+  const next = planBushMove(groups, drag.n, null);
+  if (next) zones.unshift({ dest: null, next, direction: RADIAL_DIRECTIONS[next.length].at(-1), label: t('Новый куст') });
+  if (!zones.length) return;
+  const rays = Array.from({ length: MAX_BUSHES }, () => div('mm-bush-ray'));
+  bushOverlay.append(...rays);
+  for (const zone of zones) {
+    zone.el = div('mm-bush-zone'); zone.el.textContent = zone.label;
+    if (!zone.dest) zone.el.classList.add('new');
+    bushOverlay.append(zone.el);
+  }
+  drag.bush = { p, zones, rays };
+}
+function bushDropAt(e) {
+  if (!drag.bush) return null;
+  const { p, zones, rays } = drag.bush;
+  const bounds = svg.getBoundingClientRect();
+  const r = findEl(p)?.querySelector('.mm-t').getBoundingClientRect();
+  if (!r) return null;
+  const x = r.x + r.width / 2, y = r.y + r.height / 2;
+  bushOverlay.hidden = x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom;
+  if (bushOverlay.hidden) return null;
+  const radius = Math.max(96, r.width / 2 + 56);
+  let active = null;
+  for (const zone of zones) {
+    const [dx, dy] = zone.direction, dist = radius + (zone.dest ? 0 : 24);
+    const px = Math.max(bounds.left + 53, Math.min(bounds.right - 53, x + dx * dist));
+    const py = Math.max(bounds.top + 17, Math.min(bounds.bottom - 17, y + dy * dist));
+    Object.assign(zone.el.style, { left: `${px}px`, top: `${py}px` });
+    const b = zone.el.getBoundingClientRect();
+    if (!active && e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) active = zone;
+    zone.el.classList.toggle('active', zone === active);
+  }
+  const dirs = active ? RADIAL_DIRECTIONS[active.next.length] : [];
+  rays.forEach((ray, i) => {
+    ray.hidden = !dirs[i];
+    if (!dirs[i]) return;
+    const [dx, dy] = dirs[i];
+    Object.assign(ray.style, { left: `${x}px`, top: `${y}px`, width: `${radius - 23}px`, transform: `rotate(${Math.atan2(dy, dx)}rad)` });
+  });
+  return active && { bush: active.dest };
+}
 svg.addEventListener('mousedown', (e) => {
   noClick = false;
   if (e.button !== 0 || editing || !e.target.closest('foreignObject') || e.target.closest('a, [data-nt], [data-cb]')) return;
@@ -553,14 +632,14 @@ svg.addEventListener('mousedown', (e) => {
   drag = { n, x: e.clientX, y: e.clientY };
 }, true);
 function dropAt(e) {
+  const bush = bushDropAt(e);
+  if (bush) { mark.style.display = 'none'; return bush; }
   const g = document.elementFromPoint(e.clientX, e.clientY)?.closest('g.markmap-node'); if (!g) return null;
   const t = g.__data__.payload.ref;
   for (let x = t; x; x = parents.get(x)) if (x === drag.n) return null;   // в себя и в своих потомков нельзя
   const r = g.querySelector('.mm-t').getBoundingClientRect();
   const k = (e.clientY - r.top) / r.height;
   const where = isTop(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
-  const dest = where === 'in' ? t : parents.get(t);
-  if (dest !== parents.get(drag.n) && !canAdd(dest)) return null;
   const fo = g.querySelector('foreignObject').getBoundingClientRect();
   const edge = where === 'before' ? r.top - 3 : fo.bottom + 1;
   Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
@@ -568,7 +647,10 @@ function dropAt(e) {
   mark.className = 'mm-drop ' + where;
   return { t, where };
 }
-function endDrag() { clearInterval(drag?.scroll); drag?.ghost?.remove(); mark.style.display = 'none'; document.body.classList.remove('dragging'); drag = null; }
+function endDrag() {
+  clearInterval(drag?.scroll); drag?.ghost?.remove(); bushOverlay.replaceChildren();
+  mark.style.display = 'none'; document.body.classList.remove('dragging'); drag = null;
+}
 // автопрокрутка: курсор ближе EDGE к краю полотна — полотно едет туда, чем ближе, тем быстрее
 const EDGE = 40, SPEED = 18;   // px зоны, px за такт (~60 в секунду)
 function autoScroll() {
@@ -588,6 +670,7 @@ document.addEventListener('mousemove', (e) => {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;   // ещё клик, а не перетаскивание
     drag.ghost = document.body.appendChild(div('mm-ghost')); drag.ghost.textContent = plain(drag.n.text);
     document.body.classList.add('dragging'); getSelection().removeAllRanges();
+    beginBushDrag();
   }
   Object.assign(drag.ghost.style, { left: e.clientX + 12 + 'px', top: e.clientY + 8 + 'px' });
   drag.at = { clientX: e.clientX, clientY: e.clientY };
@@ -600,7 +683,8 @@ document.addEventListener('mouseup', () => {
   const { n, ghost, to } = drag; endDrag();
   if (!ghost) return;
   noClick = true;   // отпускание после перетаскивания — не клик по узлу под курсором
-  if (to) moveTo(n, to);
+  if (to && 'bush' in to) changeBush(n, to.bush);
+  else if (to) moveTo(n, to);
 });
 // выделенный текст узла браузер тащит сам (нативный drag) — тогда mousemove не приходят; пока тащим ветку — запрещено
 svg.addEventListener('dragstart', (e) => { if (drag) e.preventDefault(); });
@@ -608,16 +692,30 @@ svg.addEventListener('click', (e) => {
   if (noClick || performance.now() - helpClosed < 600) { noClick = false; e.stopImmediatePropagation(); }
 }, true);
 function moveTo(n, { t, where }) {
-  const p = parents.get(n); p.children.splice(p.children.indexOf(n), 1);
+  const p = parents.get(n), q = where === 'in' ? t : parents.get(t);
+  if (isRadial(p) && implicitBushes(p)) p.children.forEach((c, i) => { c.bush = bushId(c, i, true); });
+  p.children.splice(p.children.indexOf(n), 1);
   if (where === 'in') {
-    const sib = t.children[0]; t.children.push(n); t.fold = false; n.kind = sib?.kind || 'li';
+    const sib = t.children[0]; insertBranch(t, n); t.fold = false; n.kind = sib?.kind || 'li';
   } else {
-    const q = parents.get(t); q.children.splice(q.children.indexOf(t) + (where === 'after'), 0, n); n.kind = t.kind;
+    insertBranch(q, n, t, q.children.indexOf(t) + (where === 'after')); n.kind = t.kind;
   }
   sel = n; commit();   // то же место — commit ничего не запишет
 }
 
 // ---------- контекстное меню ----------
+function bushMenu(n) {
+  const p = bushParent(n); if (!p) return [];
+  const groups = bushes(p);
+  const items = groups.flatMap((group, i) => {
+    const dest = group[0];
+    return planBushMove(groups, n, dest)
+      ? [{ t: `${t('Перенести в куст:')} ${i + 1} · ${plain(dest.text)}`, f: () => changeBush(n, dest) }]
+      : [];
+  });
+  const dis = !planBushMove(groups, n, null);
+  return [{ t: t('Выделить в отдельный куст'), dis, f: () => changeBush(n, null) }, ...items, '-'];
+}
 function nodeMenu(n) {
   const p = parents.get(n), i = p ? p.children.indexOf(n) : -1;
   const sw = document.createElement('div'); sw.className = 'sw';
@@ -626,8 +724,9 @@ function nodeMenu(n) {
     s.onclick = () => { hideMenu(); setColor(n, c); }; sw.append(s);
   }
   return [
-    { t: t('Добавить дочернюю ветку'), k: 'Tab', f: () => addChild(n), dis: !canAdd(n) },
-    { t: t('Добавить соседнюю ветку'), k: 'Enter', f: () => addSibling(n), dis: isTop(n) || !canAdd(p) },
+    ...bushMenu(n),
+    { t: t('Добавить дочернюю ветку'), k: 'Tab', f: () => addChild(n) },
+    { t: t('Добавить соседнюю ветку'), k: 'Enter', f: () => addSibling(n), dis: isTop(n) },
     { t: t('Переименовать'), k: 'F2', f: () => startEdit(n) },
     { t: n.notes?.length ? t('Изменить список') : t('Добавить список'), k: 'Shift+Enter', f: () => startEdit(n, true) },
     { t: n.notesFold ? t('Развернуть список') : t('Свернуть список'), f: () => toggleNotes(n), dis: !n.notes?.length },
@@ -642,12 +741,12 @@ function nodeMenu(n) {
     { t: n.fold ? t('Развернуть') : t('Свернуть'), k: t('Пробел'), f: () => toggle(n), dis: !n.children.length },
     { t: t('Переместить вверх'), k: 'Alt+↑', f: () => move(n, -1), dis: i <= 0 },
     { t: t('Переместить вниз'), k: 'Alt+↓', f: () => move(n, 1), dis: !p || i === p.children.length - 1 },
-    { t: t('Повысить уровень'), k: 'Alt+←', f: () => outdent(n), dis: !p || isTop(p) || !canAdd(parents.get(p)) },
-    { t: t('Понизить уровень'), k: 'Alt+→', f: () => indent(n), dis: isTop(n) || i <= 0 || !canAdd(p.children[i - 1]) },
+    { t: t('Повысить уровень'), k: 'Alt+←', f: () => outdent(n), dis: !p || isTop(p) },
+    { t: t('Понизить уровень'), k: 'Alt+→', f: () => indent(n), dis: isTop(n) || i <= 0 },
     '-',
     { t: t('Копировать ветку'), k: 'Ctrl+C', f: () => copy(n) },
     { t: t('Вырезать ветку'), k: 'Ctrl+X', f: () => cut(n), dis: !p },
-    { t: t('Вставить как дочернюю'), k: 'Ctrl+V', f: () => paste(n), dis: !clip || !canAdd(n) },
+    { t: t('Вставить как дочернюю'), k: 'Ctrl+V', f: () => paste(n), dis: !clip },
     '-',
     { t: t('Удалить ветку'), k: 'Del', f: () => remove(n), dis: !p },
   ];
@@ -704,7 +803,7 @@ function showMenu(items, e) {
     d.className = 'it' + (it.dis ? ' dis' : '');
     d.append(Object.assign(document.createElement('span'), { textContent: it.t }),
       Object.assign(document.createElement('kbd'), { textContent: keys(it.k || '') }));
-    d.onclick = () => { hideMenu(); it.f(); };
+    if (!it.dis) { d.tabIndex = -1; d.onclick = () => { hideMenu(); it.f(); }; }
     menu.append(d);
   }
   menu.style.display = 'block';
@@ -713,6 +812,13 @@ function showMenu(items, e) {
   menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - r.height - 4)) + 'px';
 }
 const hideMenu = () => { menu.style.display = 'none'; };
+menu.addEventListener('keydown', (e) => {
+  if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.key === 'Enter' || e.key === ' ') return e.target.click();
+  const items = [...menu.querySelectorAll('.it:not(.dis)')], i = items.indexOf(e.target);
+  items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+});
 // capture: d3-zoom на холсте глушит всплытие mousedown
 document.addEventListener('mousedown', (e) => { if (!menu.contains(e.target) && e.target.id !== 'fileBtn') hideMenu(); }, true);
 window.addEventListener('blur', hideMenu);
@@ -807,6 +913,13 @@ document.addEventListener('keydown', (e) => {
   if (e.target === src || editing) return;   // в текстовых полях — штатное поведение
   if (e.target === $('addGraphBtn') && !c && !e.altKey && ['Enter', ' '].includes(e.key)) return;
   const n = sel, p = n && parents.get(n);
+  if (n && !c && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
+    const r = findEl(n)?.getBoundingClientRect(); if (!r) return;
+    e.preventDefault();
+    showMenu(nodeMenu(n), { clientX: r.left, clientY: r.bottom });
+    menu.querySelector('.it:not(.dis)')?.focus();
+    return;
+  }
   const nav = { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]
     : e.altKey ? n && {

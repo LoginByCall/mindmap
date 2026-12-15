@@ -26,7 +26,7 @@
   #menu { position: fixed; display: none; min-width: 210px; padding: 4px 0; background: var(--bg); color: var(--fg);
           border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px #0003; z-index: 10; }
   #menu .it { padding: 5px 14px; cursor: default; display: flex; justify-content: space-between; gap: 20px; }
-  #menu .it:hover { background: var(--hover); }
+  #menu .it:hover, #menu .it:focus { background: var(--hover); }
   #menu .it.dis { color: var(--muted); pointer-events: none; }
   #menu .it kbd { color: var(--muted); font: inherit; }
   #menu .recent summary { padding: 5px 14px; cursor: default; }
@@ -61,6 +61,12 @@
   .mm-ghost { position: fixed; pointer-events: none; z-index: 7; padding: 2px 8px; font: 13px sans-serif; color: var(--fg);
               background: var(--bg); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 2px 8px #0003; white-space: nowrap; }
   body.dragging, body.dragging * { cursor: grabbing !important; }
+  .mm-bush-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  .mm-bush-zone { position: absolute; transform: translate(-50%, -50%); z-index: 1; white-space: nowrap;
+                  padding: 5px 9px; border: 1px dashed #4e79a7; border-radius: 8px; background: var(--bg); color: var(--fg); }
+  .mm-bush-zone.new { border-style: solid; }
+  .mm-bush-zone.active { background: #4e79a7; color: #fff; }
+  .mm-bush-ray { position: absolute; transform-origin: left; border-top: 2px dashed #4e79a7; }
   .mm-done { text-decoration: line-through; color: var(--muted); }
   .markmap-foreign img { max-width: 240px; max-height: 180px; vertical-align: middle; }
   .mm-nt { cursor: pointer; user-select: none; font-size: 11px; }
