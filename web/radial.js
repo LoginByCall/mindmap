@@ -2,22 +2,8 @@
 const RADIAL_GAP = 36;
 const FAN_HANDLE = RADIAL_GAP / 3;
 const RADIAL_CIRCLE_OFFSET = 7;
-const RADIAL_DIRECTIONS = [[], [[1, 0]], [[1, 0], [-1, 0]],
-  [[1, 0], [-0.5, Math.sqrt(3) / 2], [-0.5, -Math.sqrt(3) / 2]], [[1, 0], [0, 1], [-1, 0], [0, -1]]];
-
-function radialDirections(count, bearing = 0) {
-  const rays = RADIAL_DIRECTIONS[count];
-  if (!bearing) return rays;
-  return rays?.map(([x, y]) => {
-    if (bearing === 1) return [-y || 0, x];
-    if (bearing === 2) return [-x || 0, -y || 0];
-    return [y, -x || 0];
-  });
-}
-
-function radialFlow([dx, dy]) {
-  return Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
-}
+const RADIAL_DIRECTIONS = [[1, 0], [-1, 0], [0, -1], [0, 1]];
+const STEM = 16, INDENT = 32, VGAP = 10;
 
 function graphNodes(d, nodes = []) {
   nodes.push(d);
@@ -34,35 +20,29 @@ function includeGraphPoint(b, x, y) {
 
 function graphBounds(nodes, b = emptyGraphBounds()) {
   for (const { state: { rect: r, size, flow }, children } of nodes) {
-    const dy = children.length ? flow?.[1] : 0, clearance = RADIAL_CIRCLE_OFFSET + 7;
-    b.x1 = Math.min(b.x1, r.x); b.x2 = Math.max(b.x2, r.x + r.width);
+    const dy = children.length ? flow?.[1] : 0;
+    const radius = 7, clearance = RADIAL_CIRCLE_OFFSET + radius;
+    b.x1 = Math.min(b.x1, r.x); b.x2 = Math.max(b.x2, r.x + (dy ? Math.max(r.width, STEM + radius) : r.width));
     b.y1 = Math.min(b.y1, r.y - (dy < 0 ? clearance : 0));
     b.y2 = Math.max(b.y2, r.y + size[1] + (dy > 0 ? clearance : 0));
   }
   return b;
 }
 
-// Rectangular sibling lanes leave room for the entire subtree; x is parent-relative until placement.
-function packRadialColumn(d, dy, edge) {
-  const { rect, size } = d.state;
-  rect.y = dy > 0 ? edge : edge - size[1];
-  let width = 0;
-  if (!d.payload.fold) {
-    const next = edge + dy * (size[1] + RADIAL_GAP);
-    for (const c of d.children) {
-      const span = packRadialColumn(c, dy, next);
-      c.state.rect.x = width + span / 2;
-      width += span + RADIAL_GAP;
-    }
-    width = Math.max(0, width - RADIAL_GAP);
-    for (const c of d.children) c.state.rect.x -= width / 2;
+function layoutOutline(d, dy = 1, x = 0, y = 0) {
+  let edge = y, x2 = x;
+  function walk(node, left) {
+    const { rect, size } = node.state;
+    rect.x = left;
+    rect.height = size[1];
+    rect.y = dy > 0 ? edge : edge - rect.height;
+    x2 = Math.max(x2, left + rect.width);
+    edge += dy * (rect.height + VGAP);
+    if (!node.payload.fold) for (const c of node.children) walk(c, left + INDENT);
   }
-  return Math.max(rect.width, width);
-}
-
-function placeRadialColumn(d, x) {
-  d.state.rect.x = x - d.state.rect.width / 2;
-  if (!d.payload.fold) for (const c of d.children) placeRadialColumn(c, x + c.state.rect.x);
+  walk(d, x);
+  const end = edge - dy * VGAP;
+  return { x1: x, y1: Math.min(y, end), x2, y2: Math.max(y, end) };
 }
 
 function layoutRays(d, bounds = emptyGraphBounds()) {
@@ -73,27 +53,22 @@ function layoutRays(d, bounds = emptyGraphBounds()) {
     if (!bushes.has(id)) bushes.set(id, []);
     bushes.get(id).push(child);
   });
-  const directions = radialDirections(bushes.size, d.payload.ref?.bearing);
-  if (!directions?.length) return;
+  const directions = RADIAL_DIRECTIONS.slice(0, bushes.size);
   const { rect: r, size } = d.state;
   const cx = r.x + r.width / 2, cy = r.y + size[1] / 2;
   [...bushes.keys()].sort((a, b) => a - b).forEach((id, i) => {
     const ray = directions[i], [dx, dy] = ray, children = bushes.get(id);
     const fan = children.length > 1;
-    const flow = radialFlow(ray), [fx, fy] = flow;
-    const side = fy ? -fy : fx, sx = -side * dy, sy = side * dx;
+    const sx = Math.abs(dy), sy = Math.abs(dx);
     let span = 0;
     const branches = children.map((child) => {
       const { rect: c, size } = child.state;
       const x = c.x + c.width / 2, y = c.y + size[1] / 2;
       const nodes = graphNodes(child);
-      if (fy) {
-        packRadialColumn(child, fy, fy > 0 ? c.y : c.y + size[1]);
-        placeRadialColumn(child, x);
-      }
+      if (dy) layoutOutline(child, dy, c.x, c.y + (dy < 0 ? size[1] : 0));
       for (const { state } of nodes) {
-        state.flow = flow;
-        if (fx < 0) {
+        state.flow = ray;
+        if (dx < 0) {
           state.rect.x = 2 * x - state.rect.x - state.rect.width;
           state.mirrored = true;
         }
@@ -188,13 +163,6 @@ function graphLink({ source, target }, lineWidth) {
     const joint = point(source, fan.junction);
     return `${fan.trunk ? `M${edge(source, 1)}L` : 'M'}${joint}`
       + `C${point(source, fan.junction + FAN_HANDLE)} ${point(target, fan.entry - FAN_HANDLE)} ${point(target, fan.entry)}L${edge(target, -1)}`;
-  }
-  const dy = source.state.flow?.[1];
-  if (dy) {
-    const ax = a.x + a.width / 2, ay = a.y + (dy > 0 ? source.state.size[1] : 0) + dy * RADIAL_CIRCLE_OFFSET;
-    const bx = b.x + b.width / 2, by = b.y + (dy < 0 ? target.state.size[1] : 0);
-    const mid = (ay + by) / 2;
-    return `M${ax},${ay}C${ax},${mid} ${bx},${mid} ${bx},${by}`;
   }
   if (target.state.mirrored) {
     const mid = (a.x + b.x + b.width) / 2;

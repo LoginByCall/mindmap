@@ -40,7 +40,7 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     const radials = ['Branch 3', 'Branch 4', 'Branch 5'];
     for (let i = 0; i < radials.length; i++) {
       context(title(radials[i])); item('Выделить в отдельный куст').click(); await pause();
-      const expected = [[180], [120, 240], [90, 180, 270]][i];
+      const expected = [[180], [180, 270], [180, 270, 90]][i];
       check(expected.every((a, j) => near(direction(center(title('First')), center(title(radials[j]))), a)),
         `singleton bushes at ${expected.join('/')} degrees`);
     }
@@ -56,8 +56,8 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     press('Enter', merge); await pause();
     const doc = mdtree.parse(src.value), first = doc.children.find((n) => n.text === 'First');
     check(first.children.length === 5 && first.children[0].bush === first.children[2].bush
-      && near(direction(center(title('First')), center(title('Branch 4'))), 120)
-      && near(direction(center(title('First')), center(title('Branch 5'))), 240), 'merging the last branch from a bush keeps the hierarchy and restores 120 degrees');
+      && near(direction(center(title('First')), center(title('Branch 4'))), 180)
+      && near(direction(center(title('First')), center(title('Branch 5'))), 270), 'removing an empty bush keeps the fixed side order and hierarchy');
     const east = paths().filter((p) => ['Branch 1', 'Branch 2', 'Branch 3'].includes(p.__data__.target.payload.ref.text));
     const origins = east.map((p) => p.getPointAtLength(0).x).sort((a, b) => a - b);
     check(origins.length === 3 && origins[0] < origins[1] && origins[1] === origins[2], 'three direct branches share one visible east trunk');
@@ -76,7 +76,7 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     check(calls[0][0] === 'error' && bytes && new TextDecoder().decode(formats.unb64(bytes)) === saved, 'save preserves the forest in Markdown and rejects lossy formats');
     await loadFile({ path: '/tmp/map.mm.md', name: 'map.mm.md', data: bytes }); await pause();
     check(title('Descendant') && title('Independent branch') && paths().length === 8
-      && near(direction(center(title('First')), center(title('Branch 4'))), 120), 'reopening retains roots, bush angles and descendants');
+      && near(direction(center(title('First')), center(title('Branch 4'))), 180), 'reopening retains roots, bush directions and descendants');
     const bounds = [...svg.querySelectorAll('.mm-t')].filter((e) => getComputedStyle(e).visibility !== 'hidden').map((e) => e.getBoundingClientRect());
     check(bounds.every((a, i) => bounds.slice(i + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)), 'separate graph blocks and node titles do not overlap');
     await cmds.orientation(); await pause();
@@ -84,7 +84,7 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     await cmds.orientation(); await pause();
     clickTitle('Second'); press('Delete'); await pause();
     check(!title('Second') && !title('Independent branch') && title('First'), 'removing one graph does not affect the others');
-    await loadMd('# Shortcuts\n\n- A\n- B\n  - Detail\n- C\n  - C1\n  - C2\n- D\n', null); await pause();
+    await loadMd('# Shortcuts\n\n- A\n- B\n  - Detail\n- C\n  - C1\n  - C2\n- D\n  - D1\n  - D2\n', null); await pause();
     const shortcut = (arrow, mods = {}) => press('Arrow' + arrow, document, { ctrlKey: true, shiftKey: true, ...mods });
     const alt = (arrow) => press('Arrow' + arrow, document, { altKey: true });
     const angle = (text) => direction(center(title('Shortcuts')), center(title(text)));
@@ -105,32 +105,49 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     shortcut('Right'); await pause();
     check(group('A') === group('C') && group('A') !== group('B'), 'Ctrl+Shift+Right moves to the existing east bush');
 
-    clickTitle('C'); shortcut('Up'); await pause();
-    check(near(angle('C'), 270) && center(title('C1')).y < center(title('C')).y && center(title('C1')).x < center(title('C2')).x,
-      'Ctrl+Shift+Up creates an upper bush with its descendants above and siblings side by side');
-    const upper = title('C').closest('.markmap-node');
-    const upperLink = paths().find((p) => p.__data__.target.payload.ref.text === 'C1');
-    const cy = +upper.querySelector('circle').getAttribute('cy');
-    check(cy < -6 && Math.abs(upperLink.getPointAtLength(0).y - upper.__data__.state.rect.y - cy) < 0.01,
-      'upper bush fold control stays outside the label and on the curve');
+    const two = src.value;
+    clickTitle('C'); shortcut('Down'); await pause();
+    check(src.value === two, 'the lower bush cannot be created before the upper bush');
+    shortcut('Up'); await pause();
+    check(near(angle('C'), 270), 'Ctrl+Shift+Up creates the third bush above the root');
+    const outline = (parent, children, dy) => {
+      const node = (label) => title(label).closest('.markmap-node');
+      const heading = node(parent), x = heading.__data__.state.rect.x;
+      const cy = +heading.querySelector('circle').getAttribute('cy');
+      let y = center(title(parent)).y;
+      return heading.querySelector('line.mm-left') && children.every((label) => {
+        const current = node(label), next = center(title(label)).y;
+        const link = paths().find((p) => p.__data__.target.payload.ref.text === label);
+        const ok = (next - y) * dy > 0
+          && current.__data__.state.rect.x - x === INDENT && current.querySelector('line.mm-left')
+          && / V .* H /.test(link.getAttribute('d'))
+          && Math.abs(link.getPointAtLength(0).y - heading.__data__.state.rect.y - cy) < 0.01;
+        y = next;
+        return ok;
+      });
+    };
+    check(outline('C', ['C1', 'C2'], -1), 'upper bush uses a reflected vertical outline and elbow links');
     clickTitle('C2'); alt('Left'); await pause();
-    check(center(title('C2')).x < center(title('C1')).x, 'Alt+Left reorders the siblings of an upper bush to the left');
+    check(outline('C', ['C2', 'C1'], -1), 'Alt+Left reorders rows within the upper bush');
     clickTitle('C1'); alt('Up'); await pause();
     check(root.children.find((n) => n.text === 'C').children[0].children[0].text === 'C1',
       'Alt+Up away from the root demotes in an upper bush');
     alt('Down'); await pause();
     check(root.children.find((n) => n.text === 'C').children.map((n) => n.text).join() === 'C2,C1',
       'Alt+Down toward the root promotes in an upper bush');
-    const rotated = src.value;
-    await loadMd(rotated, null); await pause();
-    check(near(angle('C'), 270) && title('C1'), 'the new compass orientation survives reopening');
+    const cardinal = src.value;
+    await loadMd(cardinal, null); await pause();
+    check(near(angle('C'), 270) && outline('C', ['C2', 'C1'], -1), 'reopening retains the upper bush outline');
     clickTitle('D'); shortcut('Down'); await pause();
     check(near(angle('D'), 90) && new Set(root.children.map((n) => n.bush)).size === 4,
       'Ctrl+Shift+Down creates a fourth bush below the root');
+    check(outline('D', ['D1', 'D2'], 1), 'lower bush uses the same vertical outline as the vertical view');
     const four = src.value;
     clickTitle('B'); alt('Right'); await pause();
     check(src.value === four, 'Alt toward the root cannot create a fifth bush');
-    await loadMd('# Upper <!-- markmap: radial --> <!-- markmap: bearing: 3 -->\n\n- Near <!-- markmap: bush: 0 -->\n- Far <!-- markmap: bush: 0 -->\n', null); await pause();
+    await loadMd('# Upper <!-- markmap: radial --> <!-- markmap: bearing: 3 -->\n\n- Right <!-- markmap: bush: 0 -->\n- Left <!-- markmap: bush: 1 -->\n- Near <!-- markmap: bush: 2 -->\n- Far <!-- markmap: bush: 2 -->\n', null); await pause();
+    check(near(direction(center(title('Upper')), center(title('Right'))), 0)
+      && near(direction(center(title('Upper')), center(title('Left'))), 180), 'legacy rotated maps open with fixed sides and keep their roots');
     clickTitle('Far'); press('ArrowDown', document, { altKey: true, shiftKey: true }); await pause();
     check(group('Near') === group('Far'), 'system Alt+Shift no longer dispatches a map command');
     alt('Down'); await pause();
@@ -172,7 +189,7 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     check(!title(wide) && sel?.text === 'Parent', 'collapse all transfers a hidden selection to its visible ancestor');
     context(svg); item('Развернуть всё').click(); await pause();
     check(title(wide)?.getBoundingClientRect().right <= canvas.right && sel?.text === 'Parent', 'expand all fits the map and keeps the selection');
-    await loadMd('# Compass <!-- markmap: radial -->\n\n- East\n- South\n- West\n- North\n  - Northern child\n\n# Island <!-- markmap: radial -->\n', null); await pause();
+    await loadMd('# Compass <!-- markmap: radial -->\n\n- East\n- West\n- North\n  - Northern child\n- South\n\n# Island <!-- markmap: radial -->\n', null); await pause();
     for (const [key, name, reverse] of [['Right', 'East', 'Left'], ['Left', 'West', 'Right'], ['Up', 'North', 'Down'], ['Down', 'South', 'Up']]) {
       clickTitle('Compass'); press('Arrow' + key);
       check(sel?.text === name, `Arrow${key} selects the ${name} bush on the canvas`);

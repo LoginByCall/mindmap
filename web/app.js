@@ -102,7 +102,7 @@ const HELP = `# Mind Map
 
 let root, file = null, dirty = false, sel = null, clip = null, editing = null;
 let lastMd = '', undo = [], redo = [], parents = new Map();
-const MAX_BUSHES = 4;
+const MAX_BUSHES = RADIAL_DIRECTIONS.length;
 const isForest = () => root.virtual && root.children.some((n) => n.radial);
 const isTop = (n) => n === root || (isForest() && parents.get(n) === root);
 const isRadial = (n) => n.radial && isTop(n);
@@ -151,31 +151,22 @@ document.addEventListener('gesturechange', (e) => { e.preventDefault(); zoomBy(e
 // foreignObject растягиваем на полную высоту: WebKit при сдвиге полотна перерисовывает только
 // его границы, и вылезающий за них список оставлял следы на старом месте
 const relayout = mm._relayout.bind(mm);
-// вертикальный вид — левое дерево по образцу: отступ по глубине, preorder сверху вниз,
-// родитель не по центру; связь — вертикально вниз от ствола (кружок), затем горизонтально к левому краю ребёнка
-const STEM = 16, INDENT = 32, VGAP = 10;   // ствол от левого края, отступ за глубину, зазор между строками
-let titleH = new Map();   // высота .mm-t на узлах с заметками — точка входа связи в вертикальном режиме
+let titleH = new Map();   // высота названия узла с заметками, чтобы связь не входила в заметку
+const outlineDir = (d) => mm.options.vertical ? 1 : d.state.flow?.[1] || 0;
+const stemY = (d) => outlineDir(d) < 0 ? -RADIAL_CIRCLE_OFFSET : d.state.rect.height + mm.options.lineWidth(d) / 2;
 mm._relayout = () => {
   relayout();
   const full = [];
   titleH = new Map();
   mm.g.selectAll('g.markmap-node > foreignObject').each(function (d) {
     const t = this.querySelector('.mm-notes') && this.querySelector('.mm-t');
-    if (t) { full.push([this, d.state.size[1]]); if (mm.options.vertical) titleH.set(d, t.offsetHeight); else d.state.rect.height = t.offsetHeight; }
+    if (t) {
+      full.push([this, d.state.size[1]]);
+      titleH.set(d, t.offsetHeight);
+      if (!mm.options.vertical) d.state.rect.height = t.offsetHeight;
+    }
   });
-  if (mm.options.vertical) {
-    let y = 0, x2 = 0, y2 = 0;
-    (function walk(d, depth) {
-      const r = d.state.rect;
-      r.x = depth * INDENT;
-      r.y = y;
-      y += r.height + VGAP;
-      x2 = Math.max(x2, r.x + r.width);
-      y2 = Math.max(y2, r.y + r.height);
-      if (!d.payload?.fold) d.children?.forEach((c) => walk(c, depth + 1));
-    })(mm.state.data, 0);
-    mm.state.rect = { x1: 0, y1: 0, x2, y2 };   // fit/PDF — по фактическим узлам, а не по дереву вендора
-  }
+  if (mm.options.vertical) mm.state.rect = layoutOutline(mm.state.data);
   layoutGraphs(mm.state.data, mm.options.vertical, mm.state);
   // renderData синхронно после _relayout ставит height = rect.height и cx кружка = width/2 — перебиваем следом
   queueMicrotask(() => {
@@ -183,37 +174,31 @@ mm._relayout = () => {
     mm.g.selectAll('g.markmap-node').classed('mm-forest-root', (d) => d.payload.forest && !d.payload.ref.note && !d.payload.ref.notes?.length)
       .classed('mm-forest-notes', (d) => d.payload.forest);
     mm.g.selectAll('.markmap-link').classed('mm-forest-link', (d) => !!d.source.payload.forest);
-    if (mm.options.vertical) {
-      mm.g.selectAll('g.markmap-node > circle').attr('cx', STEM);   // кружок на стволе, а не внизу по центру
-      // левая граница блока — от верха до нижней черты, x = начало нижней черты; внутри g,
-      // чтобы не попадать в vendor-join прямых line-детей узла (двойной ключ сломал бы основную черту)
-      mm.g.selectAll('g.markmap-node').each(function (d) {
-        let l = this.querySelector(':scope > g > line.mm-left');
-        if (!l) {
-          const w = document.createElementNS(svg.namespaceURI, 'g');
-          l = document.createElementNS(svg.namespaceURI, 'line');
-          l.setAttribute('class', 'mm-left');
-          w.appendChild(l);
-          this.appendChild(w);
-        }
-        const lw = mm.options.lineWidth(d);
-        l.setAttribute('x1', -1); l.setAttribute('x2', -1);
-        l.setAttribute('y1', 0); l.setAttribute('y2', d.state.rect.height + lw / 2);
-        l.setAttribute('stroke', mm.options.color(d)); l.setAttribute('stroke-width', lw);
-      });
-    } else {
-      mm.g.selectAll('g.markmap-node > g > line.mm-left').each(function () { this.parentNode.remove(); });
-      mm.g.selectAll('g.markmap-node > circle')
-        .attr('cx', (d) => d.state.flow?.[1] ? d.state.rect.width / 2 : d.state.mirrored ? 0 : d.state.rect.width)
-        .attr('cy', (d) => d.state.flow?.[1] < 0 ? -RADIAL_CIRCLE_OFFSET
-          : d.state.flow?.[1] > 0 ? d.state.size[1] + RADIAL_CIRCLE_OFFSET : d.state.rect.height + mm.options.lineWidth(d) / 2);
-    }
+    mm.g.selectAll('g.markmap-node > circle')
+      .attr('cx', (d) => outlineDir(d) ? STEM : d.state.mirrored ? 0 : d.state.rect.width)
+      .attr('cy', stemY);
+    // Вложенный g не участвует в vendor-join прямых line-детей узла.
+    mm.g.selectAll('g.markmap-node').each(function (d) {
+      let l = this.querySelector(':scope > g > line.mm-left');
+      if (!outlineDir(d)) { l?.parentNode.remove(); return; }
+      if (!l) {
+        const w = document.createElementNS(svg.namespaceURI, 'g');
+        l = document.createElementNS(svg.namespaceURI, 'line');
+        l.setAttribute('class', 'mm-left');
+        w.appendChild(l);
+        this.appendChild(w);
+      }
+      const lw = mm.options.lineWidth(d);
+      l.setAttribute('x1', -1); l.setAttribute('x2', -1);
+      l.setAttribute('y1', 0); l.setAttribute('y2', d.state.rect.height + lw / 2);
+      l.setAttribute('stroke', mm.options.color(d)); l.setAttribute('stroke-width', lw);
+    });
   });
 };
 // вендор рисует связи д3-кривой через transition; в вертикальном — заменяем ортогональным путём
 const ortho = (d) => {
   const s = d.source.state.rect, c = d.target.state.rect;
-  return `M ${s.x + STEM} ${s.y + s.height + mm.options.lineWidth(d.source) / 2} V ${c.y + (titleH.get(d.target) || c.height) / 2} H ${c.x}`;
+  return `M ${s.x + STEM} ${s.y + stemY(d.source)} V ${c.y + (titleH.get(d.target) || c.height) / 2} H ${c.x}`;
 };
 const transition = mm.transition.bind(mm);
 mm.transition = (sel) => {
@@ -221,7 +206,7 @@ mm.transition = (sel) => {
   if (sel.nodes().some((n) => n.classList?.contains('markmap-link'))) {
     const attr = t.attr.bind(t);
     t.attr = (name, value) => name !== 'd' ? attr(name, value) : attr(name, function (d, i, nodes) {
-      if (mm.options.vertical) return ortho(d);
+      if (outlineDir(d.source)) return ortho(d);
       return graphLink(d, mm.options.lineWidth) ?? value.call(this, d, i, nodes);
     });
   }
@@ -441,17 +426,13 @@ function planBushMove(groups, n, dest) {
   if (dest) next[to].push(n); else next.push([n]);
   return next.filter((group) => group.length);
 }
-async function applyBushes(p, n, groups, bearing = p.bearing) {
+async function changeBush(n, dest) {
+  const p = bushParent(n); if (!p) return;
+  const groups = planBushMove(bushes(p), n, dest); if (!groups) return;
   p.radial = true;
-  if (bearing) p.bearing = bearing; else delete p.bearing;
   groups.forEach((group, i) => group.forEach((c) => { c.bush = i; }));
   sel = n; await commit();
   const d = findD(n); if (sel === n && d) await mm.ensureVisible(d);
-}
-function changeBush(n, dest) {
-  const p = bushParent(n); if (!p) return;
-  const next = planBushMove(bushes(p), n, dest);
-  if (next) return applyBushes(p, n, next);
 }
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const dot = ([x, y], [a, b]) => x * a + y * b;
@@ -469,27 +450,8 @@ function moveByArrow(n, arrow, repeat) {
 }
 function aimBush(n, arrow) {
   const p = bushParent(n); if (!p || mm.options.vertical) return;
-  const groups = bushes(p), dirs = radialDirections(groups.length, p.bearing);
-  const source = groups.find((g) => g.includes(n));
-  const target = groups[dirs.findIndex((ray) => dot(radialFlow(ray), arrow) === 1)];
-  if (source === target) return;
-  if (target && source.length > 1) return changeBush(n, target[0]);
-  const next = target || source.length > 1 ? planBushMove(groups, n, target?.[0]) : groups;
-  if (!next) return;
-  const moved = next.find((g) => g.includes(n)), others = next.filter((g) => g !== moved);
-  const oldDir = (g) => dirs[groups.findIndex((prev) => prev.includes(g.find((c) => c !== n) || n))];
-  let best, bestBearing, bestScore = -Infinity;
-  for (let bearing = 0; bearing < 4; bearing++) {
-    const rays = radialDirections(next.length, bearing);
-    for (let i = 0; i < rays.length; i++) {
-      if (dot(radialFlow(rays[i]), arrow) !== 1) continue;
-      // При изменении числа кустов остальные по возможности сохраняют свои направления.
-      const order = [...others]; order.splice(i, 0, moved);
-      const score = others.reduce((sum, g) => sum + dot(rays[order.indexOf(g)], oldDir(g)), dot(rays[i], arrow));
-      if (score > bestScore) { bestScore = score; best = order; bestBearing = bearing; }
-    }
-  }
-  if (best) return applyBushes(p, n, best, bestBearing);
+  const groups = bushes(p), i = RADIAL_DIRECTIONS.findIndex((ray) => dot(ray, arrow) === 1);
+  if (i <= groups.length) return changeBush(n, groups[i]?.[0]);
 }
 function setColor(n, c) { if (c) n.color = c; else delete n.color; commit(); }
 function toggle(n) {
@@ -674,13 +636,12 @@ function beginBushDrag() {
   const p = bushParent(drag.n);
   if (!p || mm.options.vertical) return;
   const groups = bushes(p), zones = [];
-  const dirs = radialDirections(groups.length, p.bearing);
   groups.forEach((group, i) => {
     const dest = group[0], next = planBushMove(groups, drag.n, dest);
-    if (next) zones.push({ dest, next, direction: dirs[i], label: `${t('Куст')} ${i + 1}` });
+    if (next) zones.push({ dest, next, direction: RADIAL_DIRECTIONS[i], label: `${t('Куст')} ${i + 1}` });
   });
   const next = planBushMove(groups, drag.n, null);
-  if (next) zones.unshift({ dest: null, next, direction: radialDirections(next.length, p.bearing).at(-1), label: t('Новый куст') });
+  if (next) zones.unshift({ dest: null, next, direction: RADIAL_DIRECTIONS[groups.length], label: t('Новый куст') });
   if (!zones.length) return;
   const rays = Array.from({ length: MAX_BUSHES }, () => div('mm-bush-ray'));
   bushOverlay.append(...rays);
@@ -711,7 +672,7 @@ function bushDropAt(e) {
     if (!active && e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) active = zone;
     zone.el.classList.toggle('active', zone === active);
   }
-  const dirs = active ? radialDirections(active.next.length, p.bearing) : [];
+  const dirs = active ? RADIAL_DIRECTIONS.slice(0, active.next.length) : [];
   rays.forEach((ray, i) => {
     ray.hidden = !dirs[i];
     if (!dirs[i]) return;
@@ -734,15 +695,17 @@ function dropAt(e) {
   const t = g.__data__.payload.ref;
   for (let x = t; x; x = parents.get(x)) if (x === drag.n) return null;   // в себя и в своих потомков нельзя
   const r = g.querySelector('.mm-t').getBoundingClientRect();
-  const across = g.__data__.state.flow?.[1];
-  const k = across ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
+  const { flow, ray } = g.__data__.state;
+  const across = flow?.[1] && ray, reversed = !across && flow?.[1] < 0;
+  const ratio = across ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
+  const k = reversed ? 1 - ratio : ratio;
   const where = isTop(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
   const fo = g.querySelector('foreignObject').getBoundingClientRect();
   if (across && where !== 'in') {
     Object.assign(mark.style, { display: 'block', left: `${where === 'before' ? r.left - 4 : r.right + 4}px`,
       top: `${r.top - 3}px`, width: '0', height: `${fo.bottom - r.top + 6}px` });
   } else {
-    const edge = where === 'before' ? r.top - 3 : fo.bottom + 1;
+    const edge = (where === 'before') !== reversed ? r.top - 3 : fo.bottom + 1;
     Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
       top: (where === 'in' ? r.top - 3 : edge) + 'px', height: where === 'in' ? r.height + 6 + 'px' : '0' });
   }

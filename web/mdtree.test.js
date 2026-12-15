@@ -126,41 +126,34 @@ assert.strictEqual(parse('# Solo <!-- markmap: radial -->').radial, true);
 const radialMarker = '<!-- markmap: radial -->';
 const bearingMarker = (value) => `<!-- markmap: bearing: ${value} -->`;
 for (const bearing of [1, 2, 3]) {
-  const canonical = `# A ${radialMarker} ${bearingMarker(bearing)}\n`;
-  const headed = parse(`# A ${bearingMarker(bearing)} ${radialMarker}\n`);
+  const note = `\n> Note ${bearingMarker(1)}\n`;
+  const headed = parse(`# A ${bearingMarker(bearing)} ${radialMarker}${note}`);
   assert.strictEqual(headed.text, 'A');
   assert.strictEqual(headed.radial, true);
-  assert.strictEqual(headed.bearing, bearing);
-  assert.strictEqual(serialize(headed), canonical);
-  assert.strictEqual(parse(canonical).bearing, bearing);
+  assert.ok(!Object.hasOwn(headed, 'bearing'));
+  assert.strictEqual(headed.note, `Note ${bearingMarker(1)}`);
+  assert.strictEqual(serialize(headed), `# A ${radialMarker}${note}`);
 }
 
-const legacyRadial = `# A ${radialMarker}\n`;
 for (const bearing of [0, 4, -1, '1.5', '01', '12']) {
   const unsupported = parse(`# A ${bearingMarker(bearing)} ${radialMarker}\n`);
-  assert.strictEqual(unsupported.bearing, undefined);
   assert.strictEqual(unsupported.text, `A ${bearingMarker(bearing)}`);
   assert.strictEqual(serialize(unsupported), `# A ${bearingMarker(bearing)} ${radialMarker}\n`);
-}
-for (const bearing of [0, 4, -1, 1.5, '1']) {
-  assert.strictEqual(serialize({ ...parse(legacyRadial), bearing }), legacyRadial);
 }
 const plainHeading = `# A ${bearingMarker(1)}\n`;
 assert.strictEqual(parse(plainHeading).text, `A ${bearingMarker(1)}`);
 assert.strictEqual(serialize(parse(plainHeading)), plainHeading);
-assert.strictEqual(serialize({ ...parse('# A\n'), bearing: 1 }), '# A\n');
 for (const [prefix, kind] of [['- ', 'li'], ['', 'p']]) {
   const text = `A ${radialMarker} ${bearingMarker(2)}`;
   const md = `# Root\n\n${prefix}${text}\n`;
   const child = parse(md).children[0];
   assert.strictEqual(child.kind, kind);
-  assert.strictEqual(child.bearing, undefined);
   assert.strictEqual(child.text, text);
   assert.strictEqual(serialize(parse(md)), md);
 }
 
 const bushesMd = '# Example <!-- markmap: radial -->\n\n- P <!-- markmap: bush: 0 -->\n  - Nested\n- Q <!-- markmap: bush: 0 -->\n- R <!-- markmap: bush: 3 -->\n';
-const grouped = parse(bushesMd);
+const grouped = parse(bushesMd.replace(radialMarker, `${radialMarker} ${bearingMarker(3)}`));
 assert.deepStrictEqual(grouped.children.map((n) => [n.text, n.bush]), [['P', 0], ['Q', 0], ['R', 3]]);
 assert.strictEqual(grouped.children[0].children[0].text, 'Nested');
 assert.strictEqual(serialize(grouped), bushesMd);
