@@ -96,6 +96,42 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
       'Alt+Shift+Left moves into the previous bush without changing hierarchy');
     clickTitle('C'); press('ArrowUp', document, { altKey: true }); await pause();
     check(root.children.map((n) => n.text).join() === 'A,C,B', 'plain Alt+Up still reorders branches');
+    const wide = 'Detailed branch '.repeat(14).trim();
+    await loadMd(`# Autofit\n\n- Parent\n  - ${wide}\n- Anchor\n`, null); await pause();
+    const canvas = svg.getBoundingClientRect();
+    const place = (name, x, y) => {
+      const a = center(title(name));
+      const zoom = d3.zoomTransform(svg);
+      mm.svg.call(mm.zoom.transform, zoom.translate((x - a.x) / zoom.k, (y - a.y) / zoom.k));
+    };
+    const still = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 2;
+    const circle = () => title('Parent').closest('.markmap-node').querySelector('circle').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const targetX = canvas.left + canvas.width * 0.38, targetY = canvas.top + canvas.height * 0.55;
+    clickTitle('Anchor');
+    place('Anchor', targetX, targetY);
+    const oldAnchor = center(title('Anchor'));
+    circle(); await pause();
+    check(!title(wide) && sel?.text === 'Anchor' && still(center(title('Anchor')), oldAnchor), 'fold circle fits around the prior selection');
+
+    clickTitle('Parent');
+    const foldedScale = d3.zoomTransform(svg).k;
+    press(' '); await pause();
+    const detail = title(wide)?.getBoundingClientRect();
+    check(detail && detail.left >= canvas.left && detail.right <= canvas.right && d3.zoomTransform(svg).k < foldedScale,
+      'keyboard expand zooms out to fit the newly visible wide branch');
+
+    svg.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    place('Autofit', targetX, targetY);
+    const oldRoot = center(title('Autofit'));
+    circle(); await pause();
+    check(!sel && !title(wide) && still(center(title('Autofit')), oldRoot), 'fold without selection fits around the root');
+
+    context(title('Parent')); item('Развернуть').click(); await pause();
+    clickTitle(wide);
+    context(svg); item('Свернуть всё').click(); await pause();
+    check(!title(wide) && sel?.text === 'Parent', 'collapse all transfers a hidden selection to its visible ancestor');
+    context(svg); item('Развернуть всё').click(); await pause();
+    check(title(wide)?.getBoundingClientRect().right <= canvas.right && sel?.text === 'Parent', 'expand all fits the map and keeps the selection');
     console.log('SMOKE ALL PASSED');
   } catch (e) { console.log('SMOKE ' + e.message); }
 })();

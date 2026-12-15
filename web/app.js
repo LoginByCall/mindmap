@@ -224,10 +224,14 @@ mm.transition = (sel) => {
   }
   return t;
 };
-mm.handleClick = async (e, d) => {   // клик по кружку: свернуть/развернуть и записать в модель
-  await mm.toggleNode(d, e.ctrlKey || e.metaKey);   // на Mac Ctrl+клик — контекстное меню, поэтому и ⌘
-  (function sync(x) { x.payload.ref.fold = !!x.payload.fold; x.children?.forEach(sync); })(mm.state.data);
-  commit(false);
+mm.handleClick = (e, d) => {
+  e.stopPropagation();   // кружок меняет свёртку, а не выделение — оно служит якорем
+  if (findD(d.payload.ref) !== d) return;
+  return fitAfterFold(async () => {
+    await mm.toggleNode(d, e.ctrlKey || e.metaKey);
+    (function sync(x) { x.payload.ref.fold = !!x.payload.fold; x.children?.forEach(sync); })(d);
+    await commit(false);
+  }, d.payload.ref);
 };
 
 // под названием мелким шрифтом: заметка (абзац) и список, ▾/▸ сворачивает список
@@ -267,6 +271,43 @@ function findD(n) {
 }
 const findEl = (n) => { const d = findD(n); return [...svg.querySelectorAll('g.markmap-node')].find((g) => g.__data__ === d); };
 const highlight = () => mm.setHighlight((sel && findD(sel)) || null);
+
+function visibleAnchor(n) {
+  let visible = n;
+  for (let p = parents.get(n); p; p = parents.get(p)) if (p.fold && !(p === root && isForest())) visible = p;
+  return visible;
+}
+const anchorPoint = (d) => {
+  const r = d.state.rect;
+  return [r.x + r.width / 2, r.y + (titleH.get(d) || r.height) / 2];
+};
+async function fitAfterFold(change, target = root) {
+  const map = root, selected = sel, before = lastMd;
+  while (!isTop(target)) target = parents.get(target);
+  const anchor = visibleAnchor(selected || (target === root && isForest() ? root.children[0] : target));
+  const previous = d3.zoomTransform(svg).apply(anchorPoint(findD(anchor)));
+  await change();
+  if (root !== map || sel !== selected || lastMd === before) return;
+  const visible = visibleAnchor(anchor);
+  if (selected && sel !== visible) { sel = visible; await highlight(); }
+  const d = findD(visible); if (!d || (selected && sel !== visible)) return;
+  const [x, y] = anchorPoint(d);
+  const { width, height } = svg.getBoundingClientRect();
+  if (!width || !height) return;
+  const { x1, y1, x2, y2 } = mm.state.rect;
+  const { fitRatio, maxInitialScale } = mm.options;
+  const k = Math.min(width * fitRatio / (x2 - x1), height * fitRatio / (y2 - y1), maxInitialScale);
+  // Якорь остаётся на месте, пока это не мешает вписать всю видимую карту.
+  const offset = (want, a, b, size) => {
+    const pad = size * (1 - fitRatio) / 2;
+    return Math.max(pad - a * k, Math.min(size - pad - b * k, want));
+  };
+  const transform = d3.zoomIdentity.translate(
+    offset(previous[0] - x * k, x1, x2, width),
+    offset(previous[1] - y * k, y1, y2, height),
+  ).scale(k);
+  return mm.transition(mm.svg).call(mm.zoom.transform, transform).end().catch(() => {});   // прерывается новым жестом
+}
 
 // ---------- состояние и история ----------
 function setDirty(v) { dirty = v; setBase(); bridge.call('state', { dirty, name: file?.name || t('Без имени') }); }
@@ -407,10 +448,14 @@ function stepBush(n, step) {
   return changeBush(n, groups[(i + step + groups.length) % groups.length][0]);
 }
 function setColor(n, c) { if (c) n.color = c; else delete n.color; commit(); }
-function toggle(n) { if (n.children.length) { n.fold = !n.fold; commit(); } }
+function toggle(n) {
+  if (n.children.length) return fitAfterFold(() => { n.fold = !n.fold; return commit(); }, n);
+}
 function foldAll(v) {
-  (function w(n, top) { if (!top && n.children.length) n.fold = v; n.children.forEach((c) => w(c)); })(root, true);
-  commit();
+  return fitAfterFold(() => {
+    (function w(n, top) { if (!top && n.children.length) n.fold = v; n.children.forEach((c) => w(c)); })(root, true);
+    return commit();
+  });
 }
 // нумеровать можно только пункты списка: заголовки и абзацы среди дочерних становятся пунктами
 function setOl(n) { if (n.ol) delete n.ol; else { n.ol = 1; n.children.forEach((c) => { c.kind = 'li'; }); } commit(); }
