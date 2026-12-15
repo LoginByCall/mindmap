@@ -172,6 +172,24 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     check(!title(wide) && sel?.text === 'Parent', 'collapse all transfers a hidden selection to its visible ancestor');
     context(svg); item('Развернуть всё').click(); await pause();
     check(title(wide)?.getBoundingClientRect().right <= canvas.right && sel?.text === 'Parent', 'expand all fits the map and keeps the selection');
+    await loadMd('# Compass <!-- markmap: radial -->\n\n- East\n- South\n- West\n- North\n  - Northern child\n\n# Island <!-- markmap: radial -->\n', null); await pause();
+    for (const [key, name, reverse] of [['Right', 'East', 'Left'], ['Left', 'West', 'Right'], ['Up', 'North', 'Down'], ['Down', 'South', 'Up']]) {
+      clickTitle('Compass'); press('Arrow' + key);
+      check(sel?.text === name, `Arrow${key} selects the ${name} bush on the canvas`);
+      press('Arrow' + reverse);
+      check(sel?.text === 'Compass', `Arrow${reverse} returns from the ${name} bush by geometry`);
+    }
+    clickTitle('North'); press('ArrowUp');
+    check(sel?.text === 'Northern child', 'Up follows a north-growing subtree instead of looking for a sibling');
+    clickTitle('North'); press(' '); await pause(); press('ArrowUp');
+    check(sel?.text === 'North' && !title('Northern child'), 'arrows skip folded descendants');
+    clickTitle('East'); press('ArrowRight');
+    check(sel?.text === 'Island', 'arrows can cross to a separate graph on the same canvas');
+    await loadMd('# Tree\n\n- Parent\n  - First\n  - Second\n', null); await pause();
+    clickTitle('First'); press('ArrowDown');
+    check(sel?.text === 'Second', 'Down selects the node below in a regular horizontal tree');
+    press('ArrowLeft');
+    check(sel?.text === 'Parent', 'Left selects the node to the left in a regular horizontal tree');
     console.log('SMOKE ALL PASSED');
   } catch (e) { console.log('SMOKE ' + e.message); }
 })();

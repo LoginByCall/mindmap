@@ -65,11 +65,10 @@ const until = async (f, ms = 3000) => { for (let t = 0; t < ms && !f(); t += 100
       }), label);
     };
     leftOk('vertical: one mm-left border per node, same stroke and thickness as the bottom line');
-    // навигация — геометрия outline: Left/Right — глубина, Up/Down — соседи
-    sel = root; key('ArrowRight'); ok(sel === root.children[0], 'vertical Right enters first child');
-    key('ArrowDown'); ok(sel === root.children[1], 'vertical Down enters next sibling');
-    key('ArrowUp'); ok(sel === root.children[0], 'vertical Up enters previous sibling');
-    key('ArrowLeft'); ok(sel === root, 'vertical Left enters parent');
+    // Стрелки следуют расположению узлов: в вертикальном виде следующий видимый узел ниже.
+    sel = root; key('ArrowDown'); ok(sel === vds[1].payload.ref, 'vertical Down selects the first node below the root');
+    key('ArrowDown'); ok(sel === vds[2].payload.ref, 'vertical Down selects the nearest lower node even at another depth');
+    key('ArrowUp'); key('ArrowUp'); ok(sel === root, 'vertical Up returns through the visible nodes above');
     // Alt+те-же-стрелки — те же действия: Up/Down — перестановка, порядок проверяем в модели
     sel = root.children[0]; key('ArrowDown', { altKey: true }); await sleep(300);
     ok(root.children.map((c) => c.text).join() === 'Клавиши,Мышь,Список под узлом,Ссылки и флажки', 'vertical Alt+Down swaps branch with next sibling');

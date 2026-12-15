@@ -1015,7 +1015,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.target === src || editing) return;   // в текстовых полях — штатное поведение
   if (e.target === $('addGraphBtn') && !c && !e.altKey && ['Enter', ' '].includes(e.key)) return;
-  const n = sel, p = n && parents.get(n);
+  const n = sel;
   if (n && !c && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
     const r = findEl(n)?.getBoundingClientRect(); if (!r) return;
     e.preventDefault();
@@ -1023,7 +1023,6 @@ document.addEventListener('keydown', (e) => {
     menu.querySelector('.it:not(.dis)')?.focus();
     return;
   }
-  const nav = { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
   const arrow = ARROWS[e.key];
   if (n && !c && e.altKey && !e.shiftKey && arrow) {
     e.preventDefault(); moveByArrow(n, arrow, e.repeat);
@@ -1033,17 +1032,45 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault(); if (!e.repeat) aimBush(n, arrow);
     return;
   }
+  if (n && !c && !e.shiftKey && !e.altKey && arrow) {
+    e.preventDefault(); goByArrow(n, arrow);
+    return;
+  }
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]
     : !e.altKey && n && {
       Tab: () => addChild(n), Enter: () => (e.shiftKey ? startEdit(n, true) : addSibling(n)), Delete: () => remove(n), F2: () => startEdit(n), ' ': () => toggle(n),
-      [nav.parent]: () => !isTop(n) && p && go(p), [nav.child]: () => n.children.length && !n.fold && go(n.children[0]),
-      // Shift+стрелка — направленное свёртка/развёртка списка под узлом (идемпотентно), без Shift — соседи
-      [nav.previous]: () => e.shiftKey ? setNotesFold(n, true) : p && go(p.children[p.children.indexOf(n) - 1]),
-      [nav.next]: () => e.shiftKey ? setNotesFold(n, false) : p && go(p.children[p.children.indexOf(n) + 1]),
+      ArrowUp: e.shiftKey && (() => setNotesFold(n, true)),
+      ArrowDown: e.shiftKey && (() => setNotesFold(n, false)),
     }[e.key];
   if (act) { e.preventDefault(); act(); }
 });
-function go(n) { if (!n) return; sel = n; highlight(); const d = findD(n); if (d) mm.ensureVisible(d); }
+function go(n, d = n && findD(n)) {
+  if (!n) return;
+  sel = n; mm.setHighlight(d || null);
+  if (d) mm.ensureVisible(d);
+}
+function goByArrow(n, [dx, dy]) {
+  const origin = findD(n); if (!origin) return;
+  const axis = dx ? 'x' : 'y', cross = dx ? 'y' : 'x', sign = dx || dy;
+  const length = (d, a) => a === 'x' ? d.state.rect.width : (titleH.get(d) || d.state.rect.height);
+  const r = origin.state.rect;
+  const start = r[axis], end = start + length(origin, axis), side = r[cross], width = length(origin, cross);
+  let nearest, best = Infinity;
+  (function visit(d) {
+    if (d !== origin && !d.payload.forest) {
+      const box = d.state.rect, along = box[axis], lane = box[cross], span = length(d, cross);
+      const ahead = sign > 0 ? along - end : start - along - length(d, axis);
+      if (ahead >= 0) {
+        const gap = Math.max(0, lane - side - width, side - lane - span);
+        // Предпочитаем узлы по той же полосе, а не близкие по диагонали.
+        const score = ahead + 2 * gap + Math.abs(lane + span / 2 - side - width / 2) / 4;
+        if (score < best) { nearest = d; best = score; }
+      }
+    }
+    if (!d.payload.fold) d.children.forEach(visit);
+  })(mm.state.data);
+  if (nearest) go(nearest.payload.ref, nearest);
+}
 
 // ---------- старт ----------
 async function start() {
