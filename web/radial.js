@@ -1,7 +1,6 @@
 // Раскладываем готовые поддеревья Markmap, не поворачивая текст узлов.
 const RADIAL_GAP = 36;
 const FAN_HANDLE = RADIAL_GAP / 3;
-const RADIAL_CIRCLE_OFFSET = 7;
 const RADIAL_DIRECTIONS = [[1, 0], [-1, 0], [0, -1], [0, 1]];
 const STEM = 16, INDENT = 32, VGAP = 10;
 
@@ -19,33 +18,29 @@ function includeGraphPoint(b, x, y) {
 }
 
 function graphBounds(nodes, b = emptyGraphBounds()) {
-  for (const { state: { rect: r, size, flow }, children } of nodes) {
-    const dy = children.length ? flow?.[1] : 0;
-    const radius = 7, clearance = RADIAL_CIRCLE_OFFSET + radius;
-    b.x1 = Math.min(b.x1, r.x); b.x2 = Math.max(b.x2, r.x + (dy ? Math.max(r.width, STEM + radius) : r.width));
-    b.y1 = Math.min(b.y1, r.y - (dy < 0 ? clearance : 0));
-    b.y2 = Math.max(b.y2, r.y + size[1] + (dy > 0 ? clearance : 0));
+  for (const { state: { rect: r, size } } of nodes) {
+    b.x1 = Math.min(b.x1, r.x); b.x2 = Math.max(b.x2, r.x + r.width);
+    b.y1 = Math.min(b.y1, r.y); b.y2 = Math.max(b.y2, r.y + size[1]);
   }
   return b;
 }
 
-function layoutOutline(d, dy = 1, x = 0, y = 0) {
-  let edge = y, x2 = x;
+function layoutOutline(d) {
+  let edge = 0, x2 = 0;
   function walk(node, left) {
     const { rect, size } = node.state;
     rect.x = left;
     rect.height = size[1];
-    rect.y = dy > 0 ? edge : edge - rect.height;
+    rect.y = edge;
     x2 = Math.max(x2, left + rect.width);
-    edge += dy * (rect.height + VGAP);
+    edge += rect.height + VGAP;
     if (!node.payload.fold) for (const c of node.children) walk(c, left + INDENT);
   }
-  walk(d, x);
-  const end = edge - dy * VGAP;
-  return { x1: x, y1: Math.min(y, end), x2, y2: Math.max(y, end) };
+  walk(d, 0);
+  return { x1: 0, y1: 0, x2, y2: edge - VGAP };
 }
 
-function layoutRays(d, bounds = emptyGraphBounds()) {
+function layoutRays(d) {
   if (d.payload.fold) return;
   const bushes = new Map();
   d.children.forEach((child, i) => {
@@ -65,7 +60,6 @@ function layoutRays(d, bounds = emptyGraphBounds()) {
       const { rect: c, size } = child.state;
       const x = c.x + c.width / 2, y = c.y + size[1] / 2;
       const nodes = graphNodes(child);
-      if (dy) layoutOutline(child, dy, c.x, c.y + (dy < 0 ? size[1] : 0));
       for (const { state } of nodes) {
         state.flow = ray;
         if (dx < 0) {
@@ -97,22 +91,12 @@ function layoutRays(d, bounds = emptyGraphBounds()) {
       }
     }
     const junction = dist + front - RADIAL_GAP;
-    if (fan) {
-      includeGraphPoint(bounds, cx + dx * junction, cy + dy * junction);
-      includeGraphPoint(bounds, cx + dx * (junction + FAN_HANDLE), cy + dy * (junction + FAN_HANDLE));
-    }
     branches.forEach(({ child, nodes, x, y, lane }, j) => {
       const tx = cx + dx * dist + sx * (lane - middle) - x;
       const ty = cy + dy * dist + sy * (lane - middle) - y;
       for (const { state: { rect } } of nodes) { rect.x += tx; rect.y += ty; }
       child.state.ray = ray;
-      if (fan) {
-        child.state.fan = { junction, entry: front, trunk: j === 0 };
-        const entry = dist + front;
-        includeGraphPoint(bounds, cx + dx * entry + sx * (lane - middle), cy + dy * entry + sy * (lane - middle));
-        includeGraphPoint(bounds, cx + dx * (entry - FAN_HANDLE) + sx * (lane - middle),
-          cy + dy * (entry - FAN_HANDLE) + sy * (lane - middle));
-      }
+      if (fan) child.state.fan = { junction, entry: front, trunk: j === 0 };
     });
   });
 }
@@ -133,7 +117,7 @@ function layoutGraphs(data, vertical, state) {
   for (const d of graphs) {
     const nodes = graphNodes(d);
     const b = data.payload.forest ? emptyGraphBounds() : bounds;
-    if (!vertical && d.payload.radial) layoutRays(d, b);
+    if (!vertical && d.payload.radial) layoutRays(d);
     graphBounds(nodes, b);
     if (data.payload.forest) {
       const tx = x - b.x1;
@@ -147,26 +131,31 @@ function layoutGraphs(data, vertical, state) {
   state.rect = bounds;
 }
 
+const underlineY = ({ state: { rect } }, width) => rect.y + rect.height + width / 2;
+
+function horizontalCurve(ax, ay, bx, by) {
+  const mid = (ax + bx) / 2;
+  return `M${ax},${ay}C${mid},${ay},${mid},${by},${bx},${by}`;
+}
+
 function graphLink({ source, target }, lineWidth) {
   const a = source.state.rect, b = target.state.rect;
   if (target.state.ray) {
     const [dx, dy] = target.state.ray;
-    const point = ({ state: { rect: r, size } }, along) =>
-      `${r.x + r.width / 2 + dx * along},${r.y + size[1] / 2 + dy * along}`;
-    const edge = (node, sign) => {
-      const { rect: r, size } = node.state;
-      const dist = Math.min(dx ? r.width / 2 / Math.abs(dx) : Infinity, dy ? size[1] / 2 / Math.abs(dy) : Infinity);
-      return point(node, sign * dist);
-    };
+    const ax = a.x + a.width * (1 + dx) / 2, bx = b.x + b.width * (1 - dx) / 2;
+    const ay = dy ? a.y + (dy > 0 ? source.state.size[1] : 0) : underlineY(source, lineWidth(source));
+    // Северная связь не должна проходить через заметки под заголовком.
+    const by = dy > 0 ? b.y : dy < 0 ? Math.max(b.y + target.state.size[1], underlineY(target, lineWidth(target)))
+      : underlineY(target, lineWidth(target));
     const fan = target.state.fan;
-    if (!fan) return `M${edge(source, 1)}L${edge(target, -1)}`;
-    const joint = point(source, fan.junction);
-    return `${fan.trunk ? `M${edge(source, 1)}L` : 'M'}${joint}`
-      + `C${point(source, fan.junction + FAN_HANDLE)} ${point(target, fan.entry - FAN_HANDLE)} ${point(target, fan.entry)}L${edge(target, -1)}`;
+    if (!fan) return dy || ay === by ? `M${ax},${ay}L${bx},${by}` : horizontalCurve(ax, ay, bx, by);
+    const jx = a.x + a.width / 2 + dx * fan.junction;
+    const jy = dy ? a.y + source.state.size[1] / 2 + dy * fan.junction : ay;
+    const ex = b.x + b.width / 2 + dx * fan.entry;
+    const ey = dy ? b.y + target.state.size[1] / 2 + dy * fan.entry : by;
+    return `${fan.trunk ? `M${ax},${ay}L` : 'M'}${jx},${jy}`
+      + `C${jx + dx * FAN_HANDLE},${jy + dy * FAN_HANDLE} ${ex - dx * FAN_HANDLE},${ey - dy * FAN_HANDLE} ${ex},${ey}L${bx},${by}`;
   }
-  if (target.state.mirrored) {
-    const mid = (a.x + b.x + b.width) / 2;
-    const ay = a.y + a.height + lineWidth(source) / 2, by = b.y + b.height + lineWidth(target) / 2;
-    return `M${a.x},${ay}C${mid},${ay},${mid},${by},${b.x + b.width},${by}`;
-  }
+  if (target.state.mirrored) return horizontalCurve(a.x, underlineY(source, lineWidth(source)),
+    b.x + b.width, underlineY(target, lineWidth(target)));
 }

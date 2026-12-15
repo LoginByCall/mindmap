@@ -152,8 +152,6 @@ document.addEventListener('gesturechange', (e) => { e.preventDefault(); zoomBy(e
 // его границы, и вылезающий за них список оставлял следы на старом месте
 const relayout = mm._relayout.bind(mm);
 let titleH = new Map();   // высота названия узла с заметками, чтобы связь не входила в заметку
-const outlineDir = (d) => mm.options.vertical ? 1 : d.state.flow?.[1] || 0;
-const stemY = (d) => outlineDir(d) < 0 ? -RADIAL_CIRCLE_OFFSET : d.state.rect.height + mm.options.lineWidth(d) / 2;
 mm._relayout = () => {
   relayout();
   const full = [];
@@ -174,13 +172,11 @@ mm._relayout = () => {
     mm.g.selectAll('g.markmap-node').classed('mm-forest-root', (d) => d.payload.forest && !d.payload.ref.note && !d.payload.ref.notes?.length)
       .classed('mm-forest-notes', (d) => d.payload.forest);
     mm.g.selectAll('.markmap-link').classed('mm-forest-link', (d) => !!d.source.payload.forest);
-    mm.g.selectAll('g.markmap-node > circle')
-      .attr('cx', (d) => outlineDir(d) ? STEM : d.state.mirrored ? 0 : d.state.rect.width)
-      .attr('cy', stemY);
+    mm.g.selectAll('g.markmap-node > circle').attr('cx', (d) => mm.options.vertical ? STEM : d.state.mirrored ? 0 : d.state.rect.width);
     // Вложенный g не участвует в vendor-join прямых line-детей узла.
     mm.g.selectAll('g.markmap-node').each(function (d) {
       let l = this.querySelector(':scope > g > line.mm-left');
-      if (!outlineDir(d)) { l?.parentNode.remove(); return; }
+      if (!mm.options.vertical) { l?.parentNode.remove(); return; }
       if (!l) {
         const w = document.createElementNS(svg.namespaceURI, 'g');
         l = document.createElementNS(svg.namespaceURI, 'line');
@@ -198,7 +194,7 @@ mm._relayout = () => {
 // вендор рисует связи д3-кривой через transition; в вертикальном — заменяем ортогональным путём
 const ortho = (d) => {
   const s = d.source.state.rect, c = d.target.state.rect;
-  return `M ${s.x + STEM} ${s.y + stemY(d.source)} V ${c.y + (titleH.get(d.target) || c.height) / 2} H ${c.x}`;
+  return `M ${s.x + STEM} ${s.y + s.height + mm.options.lineWidth(d.source) / 2} V ${c.y + (titleH.get(d.target) || c.height) / 2} H ${c.x}`;
 };
 const transition = mm.transition.bind(mm);
 mm.transition = (sel) => {
@@ -206,7 +202,7 @@ mm.transition = (sel) => {
   if (sel.nodes().some((n) => n.classList?.contains('markmap-link'))) {
     const attr = t.attr.bind(t);
     t.attr = (name, value) => name !== 'd' ? attr(name, value) : attr(name, function (d, i, nodes) {
-      if (outlineDir(d.source)) return ortho(d);
+      if (mm.options.vertical) return ortho(d);
       return graphLink(d, mm.options.lineWidth) ?? value.call(this, d, i, nodes);
     });
   }
@@ -437,20 +433,27 @@ async function changeBush(n, dest) {
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const dot = ([x, y], [a, b]) => x * a + y * b;
 const arrowSymbol = (x, y) => x ? (x < 0 ? '←' : '→') : (y < 0 ? '↑' : '↓');
+const bushSide = (arrow) => RADIAL_DIRECTIONS.findIndex((ray) => dot(ray, arrow) === 1);
+function otherBush(n, groups, arrow) {
+  const group = groups[bushSide(arrow)];
+  return group && !group.includes(n) ? group[0] : null;
+}
 const branchFlow = (n) => findD(n)?.state.flow || ARROWS.ArrowRight;
 function moveByArrow(n, arrow, repeat) {
-  const radial = dot(arrow, branchFlow(n));
-  if (radial < 0) {
-    if (!mm.options.vertical && bushParent(n)) { if (!repeat) return changeBush(n, null); }
-    else return outdent(n);
-    return;
+  const p = !mm.options.vertical && bushParent(n);
+  if (p) {
+    if (repeat) return;
+    const dest = otherBush(n, bushes(p), arrow);
+    if (dest) return changeBush(n, dest);
   }
+  const radial = dot(arrow, branchFlow(n));
+  if (radial < 0) return p ? changeBush(n, null) : outdent(n);
   if (radial > 0) return indent(n);
   return move(n, arrow[0] + arrow[1]);
 }
 function aimBush(n, arrow) {
   const p = bushParent(n); if (!p || mm.options.vertical) return;
-  const groups = bushes(p), i = RADIAL_DIRECTIONS.findIndex((ray) => dot(ray, arrow) === 1);
+  const groups = bushes(p), i = bushSide(arrow);
   if (i <= groups.length) return changeBush(n, groups[i]?.[0]);
 }
 function setColor(n, c) { if (c) n.color = c; else delete n.color; commit(); }
@@ -695,17 +698,15 @@ function dropAt(e) {
   const t = g.__data__.payload.ref;
   for (let x = t; x; x = parents.get(x)) if (x === drag.n) return null;   // в себя и в своих потомков нельзя
   const r = g.querySelector('.mm-t').getBoundingClientRect();
-  const { flow, ray } = g.__data__.state;
-  const across = flow?.[1] && ray, reversed = !across && flow?.[1] < 0;
-  const ratio = across ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
-  const k = reversed ? 1 - ratio : ratio;
+  const across = g.__data__.state.ray?.[1];
+  const k = across ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
   const where = isTop(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
   const fo = g.querySelector('foreignObject').getBoundingClientRect();
   if (across && where !== 'in') {
     Object.assign(mark.style, { display: 'block', left: `${where === 'before' ? r.left - 4 : r.right + 4}px`,
       top: `${r.top - 3}px`, width: '0', height: `${fo.bottom - r.top + 6}px` });
   } else {
-    const edge = (where === 'before') !== reversed ? r.top - 3 : fo.bottom + 1;
+    const edge = where === 'before' ? r.top - 3 : fo.bottom + 1;
     Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
       top: (where === 'in' ? r.top - 3 : edge) + 'px', height: where === 'in' ? r.height + 6 + 'px' : '0' });
   }
@@ -769,28 +770,29 @@ function moveTo(n, { t, where }) {
 }
 
 // ---------- контекстное меню ----------
-function bushMenu(n, [dx, dy]) {
-  const p = bushParent(n); if (!p) return [];
-  const groups = bushes(p);
+function bushMenu(n, groups, inward) {
+  if (!groups) return [];
   const items = groups.flatMap((group, i) => {
-    const dest = group[0];
-    return planBushMove(groups, n, dest)
-      ? [{ t: `${t('Перенести в куст:')} ${i + 1} · ${plain(dest.text)}`, f: () => changeBush(n, dest) }]
-      : [];
+    if (group.includes(n)) return [];
+    const dest = group[0], k = mm.options.vertical ? '' : `Alt+${arrowSymbol(...RADIAL_DIRECTIONS[i])}`;
+    return [{ t: `${t('Перенести в куст:')} ${i + 1} · ${plain(dest.text)}`, k, f: () => changeBush(n, dest) }];
   });
   const dis = !planBushMove(groups, n, null);
-  const k = mm.options.vertical ? undefined : `Alt+${arrowSymbol(-dx, -dy)}`;
+  const k = mm.options.vertical || otherBush(n, groups, inward) ? '' : `Alt+${arrowSymbol(...inward)}`;
   return [{ t: t('Выделить в отдельный куст'), k, dis, f: () => changeBush(n, null) }, ...items, '-'];
 }
 function nodeMenu(n) {
   const p = parents.get(n), [dx, dy] = branchFlow(n);
+  const owner = bushParent(n), groups = owner && bushes(owner);
+  const inward = [-dx, -dy], before = dy ? ARROWS.ArrowLeft : ARROWS.ArrowUp, after = dy ? ARROWS.ArrowRight : ARROWS.ArrowDown;
+  const alt = (arrow) => !mm.options.vertical && groups && otherBush(n, groups, arrow) ? '' : `Alt+${arrowSymbol(...arrow)}`;
   const sw = document.createElement('div'); sw.className = 'sw';
   for (const c of PALETTE) {
     const s = document.createElement('span'); s.style.background = c; s.title = c;
     s.onclick = () => { hideMenu(); setColor(n, c); }; sw.append(s);
   }
   return [
-    ...bushMenu(n, [dx, dy]),
+    ...bushMenu(n, groups, inward),
     { t: t('Добавить дочернюю ветку'), k: 'Tab', f: () => addChild(n) },
     { t: t('Добавить соседнюю ветку'), k: 'Enter', f: () => addSibling(n), dis: isTop(n) },
     { t: t('Переименовать'), k: 'F2', f: () => startEdit(n) },
@@ -805,10 +807,10 @@ function nodeMenu(n) {
     { t: t('Сбросить цвет'), f: () => setColor(n, null), dis: !n.color },
     '-',
     { t: n.fold ? t('Развернуть') : t('Свернуть'), k: t('Пробел'), f: () => toggle(n), dis: !n.children.length },
-    { t: dy ? t('Переместить влево') : t('Переместить вверх'), k: dy ? 'Alt+←' : 'Alt+↑', f: () => move(n, -1), dis: !neighbor(n, -1) },
-    { t: dy ? t('Переместить вправо') : t('Переместить вниз'), k: dy ? 'Alt+→' : 'Alt+↓', f: () => move(n, 1), dis: !neighbor(n, 1) },
+    { t: dy ? t('Переместить влево') : t('Переместить вверх'), k: alt(before), f: () => move(n, -1), dis: !neighbor(n, -1) },
+    { t: dy ? t('Переместить вправо') : t('Переместить вниз'), k: alt(after), f: () => move(n, 1), dis: !neighbor(n, 1) },
     { t: t('Повысить уровень'), k: p && !isTop(p) ? `Alt+${arrowSymbol(-dx, -dy)}` : '', f: () => outdent(n), dis: !p || isTop(p) },
-    { t: t('Понизить уровень'), k: `Alt+${arrowSymbol(dx, dy)}`, f: () => indent(n), dis: isTop(n) || !neighbor(n, -1) },
+    { t: t('Понизить уровень'), k: alt([dx, dy]), f: () => indent(n), dis: isTop(n) || !neighbor(n, -1) },
     '-',
     { t: t('Копировать ветку'), k: 'Ctrl+C', f: () => copy(n) },
     { t: t('Вырезать ветку'), k: 'Ctrl+X', f: () => cut(n), dis: !p },
