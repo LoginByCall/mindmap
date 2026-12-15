@@ -83,6 +83,19 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     await cmds.orientation(); await pause();
     clickTitle('Second'); press('Delete'); await pause();
     check(!title('Second') && !title('Independent branch') && title('First'), 'removing one graph does not affect the others');
+    await loadMd('# Shortcuts\n\n- A\n- B\n  - Detail\n- C\n', null); await pause();
+    const shortcut = (arrow, mods = {}) => press('Arrow' + arrow, document, { altKey: true, shiftKey: true, ...mods });
+    clickTitle('B'); shortcut('Up'); await pause();
+    check(root.children.map((n) => n.bush).join() === '0,1,0', 'Alt+Shift+Up splits a direct branch into its own bush');
+    clickTitle('C'); shortcut('Right'); await pause();
+    check(root.children.map((n) => n.bush).join() === '0,1,1', 'Alt+Shift+Right moves into the next bush');
+    shortcut('Left', { repeat: true }); await pause();
+    check(root.children[2].bush === 1, 'holding a shortcut does not cycle through bushes');
+    shortcut('Left'); await pause();
+    check(root.children.map((n) => n.bush).join() === '0,1,0' && root.children[1].children[0].text === 'Detail',
+      'Alt+Shift+Left moves into the previous bush without changing hierarchy');
+    clickTitle('C'); press('ArrowUp', document, { altKey: true }); await pause();
+    check(root.children.map((n) => n.text).join() === 'A,C,B', 'plain Alt+Up still reorders branches');
     console.log('SMOKE ALL PASSED');
   } catch (e) { console.log('SMOKE ' + e.message); }
 })();

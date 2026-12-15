@@ -400,6 +400,12 @@ async function changeBush(n, dest) {
   sel = n; await commit();
   const d = findD(n); if (sel === n && d) await mm.ensureVisible(d);
 }
+function stepBush(n, step) {
+  const p = bushParent(n); if (!p) return;
+  const groups = bushes(p);
+  const i = groups.findIndex((group) => group.includes(n));
+  return changeBush(n, groups[(i + step + groups.length) % groups.length][0]);
+}
 function setColor(n, c) { if (c) n.color = c; else delete n.color; commit(); }
 function toggle(n) { if (n.children.length) { n.fold = !n.fold; commit(); } }
 function foldAll(v) {
@@ -714,7 +720,7 @@ function bushMenu(n) {
       : [];
   });
   const dis = !planBushMove(groups, n, null);
-  return [{ t: t('Выделить в отдельный куст'), dis, f: () => changeBush(n, null) }, ...items, '-'];
+  return [{ t: t('Выделить в отдельный куст'), k: 'Alt+Shift+↑', dis, f: () => changeBush(n, null) }, ...items, '-'];
 }
 function nodeMenu(n) {
   const p = parents.get(n), i = p ? p.children.indexOf(n) : -1;
@@ -921,6 +927,13 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const nav = { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
+  if (n && !c && e.altKey && e.shiftKey) {
+    const bushAction = {
+      [nav.previous]: () => changeBush(n, null), [nav.parent]: () => stepBush(n, -1), [nav.child]: () => stepBush(n, 1),
+    }[e.key];
+    if (bushAction) { e.preventDefault(); if (!e.repeat) bushAction(); }
+    return;
+  }
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]
     : e.altKey ? n && {
       [nav.previous]: () => move(n, -1), [nav.next]: () => move(n, 1), [nav.parent]: () => outdent(n), [nav.child]: () => indent(n)
