@@ -457,9 +457,13 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 const dot = ([x, y], [a, b]) => x * a + y * b;
 const arrowSymbol = (x, y) => x ? (x < 0 ? '←' : '→') : (y < 0 ? '↑' : '↓');
 const branchFlow = (n) => findD(n)?.state.flow || ARROWS.ArrowRight;
-function moveByArrow(n, arrow) {
+function moveByArrow(n, arrow, repeat) {
   const radial = dot(arrow, branchFlow(n));
-  if (radial < 0) return outdent(n);
+  if (radial < 0) {
+    if (!mm.options.vertical && bushParent(n)) { if (!repeat) return changeBush(n, null); }
+    else return outdent(n);
+    return;
+  }
   if (radial > 0) return indent(n);
   return move(n, arrow[0] + arrow[1]);
 }
@@ -802,7 +806,7 @@ function moveTo(n, { t, where }) {
 }
 
 // ---------- контекстное меню ----------
-function bushMenu(n) {
+function bushMenu(n, [dx, dy]) {
   const p = bushParent(n); if (!p) return [];
   const groups = bushes(p);
   const items = groups.flatMap((group, i) => {
@@ -812,7 +816,8 @@ function bushMenu(n) {
       : [];
   });
   const dis = !planBushMove(groups, n, null);
-  return [{ t: t('Выделить в отдельный куст'), dis, f: () => changeBush(n, null) }, ...items, '-'];
+  const k = mm.options.vertical ? undefined : `Alt+${arrowSymbol(-dx, -dy)}`;
+  return [{ t: t('Выделить в отдельный куст'), k, dis, f: () => changeBush(n, null) }, ...items, '-'];
 }
 function nodeMenu(n) {
   const p = parents.get(n), [dx, dy] = branchFlow(n);
@@ -822,7 +827,7 @@ function nodeMenu(n) {
     s.onclick = () => { hideMenu(); setColor(n, c); }; sw.append(s);
   }
   return [
-    ...bushMenu(n),
+    ...bushMenu(n, [dx, dy]),
     { t: t('Добавить дочернюю ветку'), k: 'Tab', f: () => addChild(n) },
     { t: t('Добавить соседнюю ветку'), k: 'Enter', f: () => addSibling(n), dis: isTop(n) },
     { t: t('Переименовать'), k: 'F2', f: () => startEdit(n) },
@@ -839,7 +844,7 @@ function nodeMenu(n) {
     { t: n.fold ? t('Развернуть') : t('Свернуть'), k: t('Пробел'), f: () => toggle(n), dis: !n.children.length },
     { t: dy ? t('Переместить влево') : t('Переместить вверх'), k: dy ? 'Alt+←' : 'Alt+↑', f: () => move(n, -1), dis: !neighbor(n, -1) },
     { t: dy ? t('Переместить вправо') : t('Переместить вниз'), k: dy ? 'Alt+→' : 'Alt+↓', f: () => move(n, 1), dis: !neighbor(n, 1) },
-    { t: t('Повысить уровень'), k: `Alt+${arrowSymbol(-dx, -dy)}`, f: () => outdent(n), dis: !p || isTop(p) },
+    { t: t('Повысить уровень'), k: p && !isTop(p) ? `Alt+${arrowSymbol(-dx, -dy)}` : '', f: () => outdent(n), dis: !p || isTop(p) },
     { t: t('Понизить уровень'), k: `Alt+${arrowSymbol(dx, dy)}`, f: () => indent(n), dis: isTop(n) || !neighbor(n, -1) },
     '-',
     { t: t('Копировать ветку'), k: 'Ctrl+C', f: () => copy(n) },
@@ -1020,10 +1025,12 @@ document.addEventListener('keydown', (e) => {
   }
   const nav = { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
   const arrow = ARROWS[e.key];
-  if (n && !c && e.altKey && arrow) {
-    e.preventDefault();
-    if (e.shiftKey) { if (!e.repeat) aimBush(n, arrow); }
-    else moveByArrow(n, arrow);
+  if (n && !c && e.altKey && !e.shiftKey && arrow) {
+    e.preventDefault(); moveByArrow(n, arrow, e.repeat);
+    return;
+  }
+  if (n && c && e.shiftKey && !e.altKey && arrow && !mm.options.vertical && bushParent(n)) {
+    e.preventDefault(); if (!e.repeat) aimBush(n, arrow);
     return;
   }
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]

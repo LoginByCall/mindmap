@@ -85,12 +85,13 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     clickTitle('Second'); press('Delete'); await pause();
     check(!title('Second') && !title('Independent branch') && title('First'), 'removing one graph does not affect the others');
     await loadMd('# Shortcuts\n\n- A\n- B\n  - Detail\n- C\n  - C1\n  - C2\n- D\n', null); await pause();
-    const shortcut = (arrow, mods = {}) => press('Arrow' + arrow, document, { altKey: true, shiftKey: true, ...mods });
+    const shortcut = (arrow, mods = {}) => press('Arrow' + arrow, document, { ctrlKey: true, shiftKey: true, ...mods });
     const alt = (arrow) => press('Arrow' + arrow, document, { altKey: true });
     const angle = (text) => direction(center(title('Shortcuts')), center(title(text)));
     const group = (text) => root.children.find((n) => n.text === text).bush;
-    clickTitle('B'); shortcut('Left'); await pause();
-    check(near(angle('B'), 180) && group('A') !== group('B'), 'Alt+Shift+Left creates a bush on the left of an existing map');
+    clickTitle('B'); alt('Left'); await pause();
+    check(near(angle('B'), 180) && group('A') !== group('B') && root.children.find((n) => n.text === 'B').children[0].text === 'Detail',
+      'Alt+Left on a direct branch creates a west bush without changing hierarchy');
     check(paths().some((p) => p.__data__.target.payload.ref.text === 'A' && p.getAttribute('d').includes('C')), 'new bush fans out smoothly on an existing root');
     clickTitle('Detail'); alt('Right'); await pause();
     check(group('B') === group('Detail') && !root.children.find((n) => n.text === 'B').children.length,
@@ -98,15 +99,15 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     clickTitle('Detail'); alt('Up'); await pause();
     check(center(title('Detail')).y < center(title('B')).y, 'Alt+Up in a west bush reorders within the bush');
     clickTitle('A'); shortcut('Left'); await pause();
-    check(group('A') === group('B'), 'Alt+Shift+Left moves to the existing west bush');
+    check(group('A') === group('B'), 'Ctrl+Shift+Left moves to the existing west bush');
     shortcut('Right', { repeat: true }); await pause();
     check(group('A') === group('B'), 'holding the transfer shortcut does not repeat it');
     shortcut('Right'); await pause();
-    check(group('A') === group('C') && group('A') !== group('B'), 'Alt+Shift+Right moves to the existing east bush');
+    check(group('A') === group('C') && group('A') !== group('B'), 'Ctrl+Shift+Right moves to the existing east bush');
 
     clickTitle('C'); shortcut('Up'); await pause();
     check(near(angle('C'), 270) && center(title('C1')).y < center(title('C')).y && center(title('C1')).x < center(title('C2')).x,
-      'Alt+Shift+Up creates an upper bush with its descendants above and siblings side by side');
+      'Ctrl+Shift+Up creates an upper bush with its descendants above and siblings side by side');
     const upper = title('C').closest('.markmap-node');
     const upperLink = paths().find((p) => p.__data__.target.payload.ref.text === 'C1');
     const cy = +upper.querySelector('circle').getAttribute('cy');
@@ -125,7 +126,16 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     check(near(angle('C'), 270) && title('C1'), 'the new compass orientation survives reopening');
     clickTitle('D'); shortcut('Down'); await pause();
     check(near(angle('D'), 90) && new Set(root.children.map((n) => n.bush)).size === 4,
-      'Alt+Shift+Down creates a fourth bush below the root');
+      'Ctrl+Shift+Down creates a fourth bush below the root');
+    const four = src.value;
+    clickTitle('B'); alt('Right'); await pause();
+    check(src.value === four, 'Alt toward the root cannot create a fifth bush');
+    await loadMd('# Upper <!-- markmap: radial --> <!-- markmap: bearing: 3 -->\n\n- Near <!-- markmap: bush: 0 -->\n- Far <!-- markmap: bush: 0 -->\n', null); await pause();
+    clickTitle('Far'); press('ArrowDown', document, { altKey: true, shiftKey: true }); await pause();
+    check(group('Near') === group('Far'), 'system Alt+Shift no longer dispatches a map command');
+    alt('Down'); await pause();
+    check(group('Near') !== group('Far') && near(direction(center(title('Upper')), center(title('Far'))), 90),
+      'Alt+Down on a direct branch in an upper bush splits it toward the root');
     const wide = 'Detailed branch '.repeat(14).trim();
     await loadMd(`# Autofit\n\n- Parent\n  - ${wide}\n- Anchor\n`, null); await pause();
     const canvas = svg.getBoundingClientRect();
