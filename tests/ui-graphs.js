@@ -183,6 +183,18 @@ const rightTree = (parent, ...children) => {
       && branch('D').children.map((n) => n.text).join() === 'D1,D2'
       && root.children.length === 5,
       'Alt+Left moves the south heading into the west bush without changing its hierarchy');
+    await loadMd('# Pair <!-- markmap: radial -->\n\n- Anchor <!-- markmap: bush: 0 -->\n- Moving <!-- markmap: bush: 0 -->\n  - Kept\n- Opposite <!-- markmap: bush: 1 -->\n', null); await pause();
+    clickTitle('Moving'); alt('Left'); await pause();
+    check(group('Moving') === 2 && group('Anchor') === 0 && group('Opposite') === 1,
+      'first inward Alt press splits into a free slot even with an existing opposite bush');
+    alt('Down'); await pause();
+    check(group('Moving') === group('Anchor') && group('Moving') !== group('Opposite')
+      && branch('Moving').children[0].text === 'Kept', 'second inward Alt press merges the isolated branch even without an opposite target');
+    await loadMd('# Pair\n\n- Anchor\n- Moving\n', null); await pause();
+    clickTitle('Moving'); alt('Left'); await pause();
+    check(group('Moving') !== group('Anchor'), 'first inward press separates the west branch');
+    alt('Right'); await pause();
+    check(group('Moving') === group('Anchor'), 'second inward press merges in the direction of the arrow');
     await loadMd('# Upper <!-- markmap: radial --> <!-- markmap: bearing: 3 -->\n\n- Right <!-- markmap: bush: 0 -->\n- Left <!-- markmap: bush: 1 -->\n- Near <!-- markmap: bush: 2 -->\n- Far <!-- markmap: bush: 2 -->\n', null); await pause();
     check(near(direction(center(title('Upper')), center(title('Right'))), 0)
       && near(direction(center(title('Upper')), center(title('Left'))), 180), 'legacy rotated maps open with fixed sides and keep their roots');
@@ -240,6 +252,11 @@ const rightTree = (parent, ...children) => {
     check(sel?.text === 'East' && !title('Northern child'), 'Right selects a visible neighbor instead of a folded descendant');
     clickTitle('East'); press('ArrowRight');
     check(sel?.text === 'Island', 'arrows can cross to a separate graph on the same canvas');
+    await loadMd('# Polar <!-- markmap: radial -->\n\n- E <!-- markmap: bush: 0 -->\n  - A wide branch far to the east of the root\n- W <!-- markmap: bush: 1 -->\n  - West child\n- N <!-- markmap: bush: 2 -->\n  - N1\n  - N2\n  - N3\n  - N4\n  - N5\n- N extra <!-- markmap: bush: 2 -->\n- S <!-- markmap: bush: 3 -->\n  - S1\n  - S2\n  - S3\n  - S4\n  - S5\n', null); await pause();
+    for (const [name, inward] of [['N', 'Down'], ['N extra', 'Down'], ['S', 'Up'], ['W', 'Right'], ['E', 'Left']]) {
+      clickTitle(name); press('Arrow' + inward);
+      check(sel?.text === 'Polar', `${inward} from ${name} selects the root rather than a closer descendant`);
+    }
     await loadMd('# Tree\n\n- Parent\n  - First\n  - Second\n', null); await pause();
     clickTitle('First'); press('ArrowDown');
     check(sel?.text === 'Second', 'Down selects the node below in a regular horizontal tree');

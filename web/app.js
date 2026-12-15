@@ -414,10 +414,11 @@ function indent(n) {
   const prev = neighbor(n, -1); if (!prev) return;
   p.children.splice(p.children.indexOf(n), 1); insertBranch(prev, n); prev.fold = false; commit();
 }
+const canSplitBush = (groups, group) => groups.length < MAX_BUSHES && group.length > 1;
 function planBushMove(groups, n, dest) {
   const from = groups.findIndex((group) => group.includes(n));
   const to = dest ? groups.findIndex((group) => group.includes(dest)) : groups.length;
-  if (from < 0 || to < 0 || from === to || (!dest && (to >= MAX_BUSHES || groups[from].length < 2))) return null;
+  if (from < 0 || to < 0 || from === to || (!dest && !canSplitBush(groups, groups[from]))) return null;
   const next = groups.map((group) => group.filter((c) => c !== n));
   if (dest) next[to].push(n); else next.push([n]);
   return next.filter((group) => group.length);
@@ -441,13 +442,15 @@ function otherBush(n, groups, arrow) {
 const branchFlow = (n) => findD(n)?.state.flow || ARROWS.ArrowRight;
 function moveByArrow(n, arrow, repeat) {
   const p = !mm.options.vertical && bushParent(n);
+  const radial = dot(arrow, branchFlow(n));
   if (p) {
     if (repeat) return;
-    const dest = otherBush(n, bushes(p), arrow);
+    const groups = bushes(p);
+    if (radial < 0 && canSplitBush(groups, groups.find((group) => group.includes(n)))) return changeBush(n, null);
+    const dest = otherBush(n, groups, arrow) || (radial < 0 ? groups.find((group) => !group.includes(n))?.[0] : null);
     if (dest) return changeBush(n, dest);
   }
-  const radial = dot(arrow, branchFlow(n));
-  if (radial < 0) return p ? changeBush(n, null) : outdent(n);
+  if (radial < 0) return outdent(n);
   if (radial > 0) return indent(n);
   return move(n, arrow[0] + arrow[1]);
 }
@@ -772,13 +775,14 @@ function moveTo(n, { t, where }) {
 // ---------- контекстное меню ----------
 function bushMenu(n, groups, inward) {
   if (!groups) return [];
+  const dis = !canSplitBush(groups, groups.find((group) => group.includes(n)));
   const items = groups.flatMap((group, i) => {
     if (group.includes(n)) return [];
-    const dest = group[0], k = mm.options.vertical ? '' : `Alt+${arrowSymbol(...RADIAL_DIRECTIONS[i])}`;
+    const arrow = RADIAL_DIRECTIONS[i], mod = !dis && dot(inward, arrow) === 1 ? 'Ctrl+Shift' : 'Alt';
+    const dest = group[0], k = mm.options.vertical ? '' : `${mod}+${arrowSymbol(...arrow)}`;
     return [{ t: `${t('Перенести в куст:')} ${i + 1} · ${plain(dest.text)}`, k, f: () => changeBush(n, dest) }];
   });
-  const dis = !planBushMove(groups, n, null);
-  const k = mm.options.vertical || otherBush(n, groups, inward) ? '' : `Alt+${arrowSymbol(...inward)}`;
+  const k = mm.options.vertical || dis ? '' : `Alt+${arrowSymbol(...inward)}`;
   return [{ t: t('Выделить в отдельный куст'), k, dis, f: () => changeBush(n, null) }, ...items, '-'];
 }
 function nodeMenu(n) {
@@ -1014,9 +1018,11 @@ function go(n, d = n && findD(n)) {
   sel = n; mm.setHighlight(d || null);
   if (d) mm.ensureVisible(d);
 }
-function goByArrow(n, [dx, dy]) {
+function goByArrow(n, arrow) {
   const origin = findD(n); if (!origin) return;
-  const axis = dx ? 'x' : 'y', cross = dx ? 'y' : 'x', sign = dx || dy;
+  // У заголовка куста стрелка вдоль входящей связи ведёт к корню, даже если потомок ближе на экране.
+  if (origin.state.ray && dot(origin.state.ray, arrow) === -1) return go(parents.get(n));
+  const [dx, dy] = arrow, axis = dx ? 'x' : 'y', cross = dx ? 'y' : 'x', sign = dx || dy;
   const length = (d, a) => a === 'x' ? d.state.rect.width : (titleH.get(d) || d.state.rect.height);
   const r = origin.state.rect;
   const start = r[axis], end = start + length(origin, axis), side = r[cross], width = length(origin, cross);

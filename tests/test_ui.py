@@ -22,7 +22,7 @@ def run(check, mac=False):
         html = html.replace('<script src="app.js"></script>', f'<script src="app.js"></script><script src="{check}"></script>')
         open(p, 'w', encoding='utf-8').write(html)
         out = subprocess.run([chrome, '--headless=new', '--disable-gpu', '--no-sandbox', '--allow-file-access-from-files',
-                              f'--user-data-dir={d}/prof', '--window-size=1200,800', '--virtual-time-budget=20000',
+                              f'--user-data-dir={d}/prof', '--window-size=1200,800', '--virtual-time-budget=25000',
                               '--enable-logging=stderr', '--v=0', '--dump-dom', 'file://' + p],
                              capture_output=True, text=True, timeout=120).stderr
     lines = re.findall(r'SMOKE ([^"]*)', out)
