@@ -1,4 +1,4 @@
-// Markdown <-> дерево. Узел: {text, kind: 'h'|'li'|'p', bush?, color?, fold?, notes?: [строки], notesFold?, children[]}.
+// Markdown <-> дерево. Узел: {text, kind: 'h'|'li'|'p', bush?, radial?, bearing?, color?, fold?, notes?: [строки], notesFold?, children[]}.
 // Структуру дают заголовки, пункты списков и абзацы (как в markmap).
 // Цвет ветки хранится комментарием <!-- color: #hex -->, свёртка — штатным <!-- markmap: fold -->.
 // Список под названием узла (notes) — цитата «> - пункт» сразу под узлом, свёрнут — <!-- notes: fold -->.
@@ -9,6 +9,7 @@
   const BUSH_RE = /\s*<!--\s*markmap:\s*bush:\s*([0-3])\s*-->/;
   const FOLD_RE = /\s*<!--\s*markmap:\s*fold\s*-->/;
   const RADIAL_RE = /\s*<!--\s*markmap:\s*radial\s*-->/;
+  const BEARING_RE = /\s*<!--\s*markmap:\s*bearing:\s*([1-3])\s*-->/;
   const NFOLD_RE = /\s*<!--\s*notes:\s*fold\s*-->/;
   const QUOTE_RE = /^(\s*)>\s?(.*)$/;
   const H_RE = /^(#{1,6})\s+(.*)$/;
@@ -26,7 +27,11 @@
     if (b) { n.bush = +b[1]; t = t.replace(BUSH_RE, ''); }
     if (c) { n.color = c[1]; t = t.replace(COLOR_RE, ''); }
     if (FOLD_RE.test(t)) { n.fold = true; t = t.replace(FOLD_RE, ''); }
-    if (kind === 'h' && RADIAL_RE.test(t)) { n.radial = true; t = t.replace(RADIAL_RE, ''); }
+    if (kind === 'h' && RADIAL_RE.test(t)) {
+      n.radial = true; t = t.replace(RADIAL_RE, '');
+      const bearing = t.match(BEARING_RE);
+      if (bearing) { n.bearing = +bearing[1]; t = t.replace(BEARING_RE, ''); }
+    }
     if (NFOLD_RE.test(t)) { n.notesFold = true; t = t.replace(NFOLD_RE, ''); }
     n.text = t.trim();
     return n;
@@ -104,12 +109,16 @@
 
   function strip(n) { delete n.level; n.children.forEach(strip); }
 
-  function lineText(n) {
+  function lineText(n, heading = false) {
     // метки — в конец первой строки: в многострочном тексте последняя строка может быть закрытием ```
     let [first, ...rest] = n.text.split('\n');
     if (n.color) first += ` <!-- color: ${n.color} -->`;
     if (n.fold && n.children.length) first += ' <!-- markmap: fold -->';
-    if (n.radial) first += ' <!-- markmap: radial -->';
+    if (n.radial) {
+      first += ' <!-- markmap: radial -->';
+      if (heading && Number.isInteger(n.bearing) && n.bearing >= 1 && n.bearing <= 3)
+        first += ` <!-- markmap: bearing: ${n.bearing} -->`;
+    }
     if (n.bush != null) first += ` <!-- markmap: bush: ${n.bush} -->`;
     if (n.notesFold && n.notes?.length) first += ' <!-- notes: fold -->';
     return [first, ...rest].join('\n');
@@ -132,7 +141,7 @@
       if (forceH) kind = 'h';
       if (kind === 'h' && hl >= 6) kind = 'li';
       if (kind === 'h') {
-        blank(); out.push('#'.repeat(hl + 1) + ' ' + lineText(n).replace(/\n/g, ' ')); notes(n, ''); out.push('');
+        blank(); out.push('#'.repeat(hl + 1) + ' ' + lineText(n, true).replace(/\n/g, ' ')); notes(n, ''); out.push('');
         kids(n, hl + 1, -1);
       } else if (kind === 'p') {
         blank(); out.push(lineText(n)); out.push('');

@@ -203,7 +203,10 @@ mm._relayout = () => {
       });
     } else {
       mm.g.selectAll('g.markmap-node > g > line.mm-left').each(function () { this.parentNode.remove(); });
-      mm.g.selectAll('g.markmap-node > circle').attr('cx', (d) => d.state.mirrored ? 0 : d.state.rect.width);
+      mm.g.selectAll('g.markmap-node > circle')
+        .attr('cx', (d) => d.state.flow?.[1] ? d.state.rect.width / 2 : d.state.mirrored ? 0 : d.state.rect.width)
+        .attr('cy', (d) => d.state.flow?.[1] < 0 ? -RADIAL_CIRCLE_OFFSET
+          : d.state.flow?.[1] > 0 ? d.state.size[1] + RADIAL_CIRCLE_OFFSET : d.state.rect.height + mm.options.lineWidth(d) / 2);
     }
   });
 };
@@ -410,11 +413,16 @@ function remove(n) {
   }
   sel = p.children[i] || p.children[i - 1] || p; commit();
 }
-function move(n, dir) {
+function neighbor(n, dir) {
   const p = parents.get(n); if (!p) return;
-  const i = p.children.indexOf(n), j = i + dir;
-  if (j < 0 || j >= p.children.length) return;
-  [p.children[i], p.children[j]] = [p.children[j], p.children[i]]; commit();
+  const group = !mm.options.vertical && bushParent(n) && isRadial(p)
+    ? bushes(p).find((g) => g.includes(n)) : p.children;
+  return group[group.indexOf(n) + dir];
+}
+function move(n, dir) {
+  const other = neighbor(n, dir); if (!other) return;
+  const siblings = parents.get(n).children, i = siblings.indexOf(n), j = siblings.indexOf(other);
+  [siblings[i], siblings[j]] = [other, n]; commit();
 }
 function outdent(n) {
   const p = parents.get(n), g = p && parents.get(p); if (!g || isTop(p)) return;
@@ -422,8 +430,8 @@ function outdent(n) {
 }
 function indent(n) {
   const p = parents.get(n); if (!p || isTop(n)) return;
-  const i = p.children.indexOf(n), prev = p.children[i - 1]; if (!prev) return;
-  p.children.splice(i, 1); insertBranch(prev, n); prev.fold = false; commit();
+  const prev = neighbor(n, -1); if (!prev) return;
+  p.children.splice(p.children.indexOf(n), 1); insertBranch(prev, n); prev.fold = false; commit();
 }
 function planBushMove(groups, n, dest) {
   const from = groups.findIndex((group) => group.includes(n));
@@ -433,19 +441,51 @@ function planBushMove(groups, n, dest) {
   if (dest) next[to].push(n); else next.push([n]);
   return next.filter((group) => group.length);
 }
-async function changeBush(n, dest) {
-  const p = bushParent(n); if (!p) return;
-  const next = planBushMove(bushes(p), n, dest); if (!next) return;
+async function applyBushes(p, n, groups, bearing = p.bearing) {
   p.radial = true;
-  next.forEach((group, i) => group.forEach((c) => { c.bush = i; }));
+  if (bearing) p.bearing = bearing; else delete p.bearing;
+  groups.forEach((group, i) => group.forEach((c) => { c.bush = i; }));
   sel = n; await commit();
   const d = findD(n); if (sel === n && d) await mm.ensureVisible(d);
 }
-function stepBush(n, step) {
+function changeBush(n, dest) {
   const p = bushParent(n); if (!p) return;
-  const groups = bushes(p);
-  const i = groups.findIndex((group) => group.includes(n));
-  return changeBush(n, groups[(i + step + groups.length) % groups.length][0]);
+  const next = planBushMove(bushes(p), n, dest);
+  if (next) return applyBushes(p, n, next);
+}
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+const dot = ([x, y], [a, b]) => x * a + y * b;
+const arrowSymbol = (x, y) => x ? (x < 0 ? '←' : '→') : (y < 0 ? '↑' : '↓');
+const branchFlow = (n) => findD(n)?.state.flow || ARROWS.ArrowRight;
+function moveByArrow(n, arrow) {
+  const radial = dot(arrow, branchFlow(n));
+  if (radial < 0) return outdent(n);
+  if (radial > 0) return indent(n);
+  return move(n, arrow[0] + arrow[1]);
+}
+function aimBush(n, arrow) {
+  const p = bushParent(n); if (!p || mm.options.vertical) return;
+  const groups = bushes(p), dirs = radialDirections(groups.length, p.bearing);
+  const source = groups.find((g) => g.includes(n));
+  const target = groups[dirs.findIndex((ray) => dot(radialFlow(ray), arrow) === 1)];
+  if (source === target) return;
+  if (target && source.length > 1) return changeBush(n, target[0]);
+  const next = target || source.length > 1 ? planBushMove(groups, n, target?.[0]) : groups;
+  if (!next) return;
+  const moved = next.find((g) => g.includes(n)), others = next.filter((g) => g !== moved);
+  const oldDir = (g) => dirs[groups.findIndex((prev) => prev.includes(g.find((c) => c !== n) || n))];
+  let best, bestBearing, bestScore = -Infinity;
+  for (let bearing = 0; bearing < 4; bearing++) {
+    const rays = radialDirections(next.length, bearing);
+    for (let i = 0; i < rays.length; i++) {
+      if (dot(radialFlow(rays[i]), arrow) !== 1) continue;
+      // При изменении числа кустов остальные по возможности сохраняют свои направления.
+      const order = [...others]; order.splice(i, 0, moved);
+      const score = others.reduce((sum, g) => sum + dot(rays[order.indexOf(g)], oldDir(g)), dot(rays[i], arrow));
+      if (score > bestScore) { bestScore = score; best = order; bestBearing = bearing; }
+    }
+  }
+  if (best) return applyBushes(p, n, best, bestBearing);
 }
 function setColor(n, c) { if (c) n.color = c; else delete n.color; commit(); }
 function toggle(n) {
@@ -630,12 +670,13 @@ function beginBushDrag() {
   const p = bushParent(drag.n);
   if (!p || mm.options.vertical) return;
   const groups = bushes(p), zones = [];
+  const dirs = radialDirections(groups.length, p.bearing);
   groups.forEach((group, i) => {
     const dest = group[0], next = planBushMove(groups, drag.n, dest);
-    if (next) zones.push({ dest, next, direction: RADIAL_DIRECTIONS[groups.length][i], label: `${t('Куст')} ${i + 1}` });
+    if (next) zones.push({ dest, next, direction: dirs[i], label: `${t('Куст')} ${i + 1}` });
   });
   const next = planBushMove(groups, drag.n, null);
-  if (next) zones.unshift({ dest: null, next, direction: RADIAL_DIRECTIONS[next.length].at(-1), label: t('Новый куст') });
+  if (next) zones.unshift({ dest: null, next, direction: radialDirections(next.length, p.bearing).at(-1), label: t('Новый куст') });
   if (!zones.length) return;
   const rays = Array.from({ length: MAX_BUSHES }, () => div('mm-bush-ray'));
   bushOverlay.append(...rays);
@@ -666,7 +707,7 @@ function bushDropAt(e) {
     if (!active && e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) active = zone;
     zone.el.classList.toggle('active', zone === active);
   }
-  const dirs = active ? RADIAL_DIRECTIONS[active.next.length] : [];
+  const dirs = active ? radialDirections(active.next.length, p.bearing) : [];
   rays.forEach((ray, i) => {
     ray.hidden = !dirs[i];
     if (!dirs[i]) return;
@@ -689,13 +730,19 @@ function dropAt(e) {
   const t = g.__data__.payload.ref;
   for (let x = t; x; x = parents.get(x)) if (x === drag.n) return null;   // в себя и в своих потомков нельзя
   const r = g.querySelector('.mm-t').getBoundingClientRect();
-  const k = (e.clientY - r.top) / r.height;
+  const across = g.__data__.state.flow?.[1];
+  const k = across ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
   const where = isTop(t) ? 'in' : k < 1 / 3 ? 'before' : k > 2 / 3 ? 'after' : 'in';
   const fo = g.querySelector('foreignObject').getBoundingClientRect();
-  const edge = where === 'before' ? r.top - 3 : fo.bottom + 1;
-  Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
-    top: (where === 'in' ? r.top - 3 : edge) + 'px', height: where === 'in' ? r.height + 6 + 'px' : '0' });
-  mark.className = 'mm-drop ' + where;
+  if (across && where !== 'in') {
+    Object.assign(mark.style, { display: 'block', left: `${where === 'before' ? r.left - 4 : r.right + 4}px`,
+      top: `${r.top - 3}px`, width: '0', height: `${fo.bottom - r.top + 6}px` });
+  } else {
+    const edge = where === 'before' ? r.top - 3 : fo.bottom + 1;
+    Object.assign(mark.style, { display: 'block', left: r.left - 4 + 'px', width: r.width + 8 + 'px',
+      top: (where === 'in' ? r.top - 3 : edge) + 'px', height: where === 'in' ? r.height + 6 + 'px' : '0' });
+  }
+  mark.className = 'mm-drop ' + where + (across && where !== 'in' ? ' across' : '');
   return { t, where };
 }
 function endDrag() {
@@ -765,10 +812,10 @@ function bushMenu(n) {
       : [];
   });
   const dis = !planBushMove(groups, n, null);
-  return [{ t: t('Выделить в отдельный куст'), k: 'Alt+Shift+↑', dis, f: () => changeBush(n, null) }, ...items, '-'];
+  return [{ t: t('Выделить в отдельный куст'), dis, f: () => changeBush(n, null) }, ...items, '-'];
 }
 function nodeMenu(n) {
-  const p = parents.get(n), i = p ? p.children.indexOf(n) : -1;
+  const p = parents.get(n), [dx, dy] = branchFlow(n);
   const sw = document.createElement('div'); sw.className = 'sw';
   for (const c of PALETTE) {
     const s = document.createElement('span'); s.style.background = c; s.title = c;
@@ -790,10 +837,10 @@ function nodeMenu(n) {
     { t: t('Сбросить цвет'), f: () => setColor(n, null), dis: !n.color },
     '-',
     { t: n.fold ? t('Развернуть') : t('Свернуть'), k: t('Пробел'), f: () => toggle(n), dis: !n.children.length },
-    { t: t('Переместить вверх'), k: 'Alt+↑', f: () => move(n, -1), dis: i <= 0 },
-    { t: t('Переместить вниз'), k: 'Alt+↓', f: () => move(n, 1), dis: !p || i === p.children.length - 1 },
-    { t: t('Повысить уровень'), k: 'Alt+←', f: () => outdent(n), dis: !p || isTop(p) },
-    { t: t('Понизить уровень'), k: 'Alt+→', f: () => indent(n), dis: isTop(n) || i <= 0 },
+    { t: dy ? t('Переместить влево') : t('Переместить вверх'), k: dy ? 'Alt+←' : 'Alt+↑', f: () => move(n, -1), dis: !neighbor(n, -1) },
+    { t: dy ? t('Переместить вправо') : t('Переместить вниз'), k: dy ? 'Alt+→' : 'Alt+↓', f: () => move(n, 1), dis: !neighbor(n, 1) },
+    { t: t('Повысить уровень'), k: `Alt+${arrowSymbol(-dx, -dy)}`, f: () => outdent(n), dis: !p || isTop(p) },
+    { t: t('Понизить уровень'), k: `Alt+${arrowSymbol(dx, dy)}`, f: () => indent(n), dis: isTop(n) || !neighbor(n, -1) },
     '-',
     { t: t('Копировать ветку'), k: 'Ctrl+C', f: () => copy(n) },
     { t: t('Вырезать ветку'), k: 'Ctrl+X', f: () => cut(n), dis: !p },
@@ -972,18 +1019,15 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const nav = { parent: 'ArrowLeft', child: 'ArrowRight', previous: 'ArrowUp', next: 'ArrowDown' };
-  if (n && !c && e.altKey && e.shiftKey) {
-    const bushAction = {
-      [nav.previous]: () => changeBush(n, null), [nav.parent]: () => stepBush(n, -1), [nav.child]: () => stepBush(n, 1),
-    }[e.key];
-    if (bushAction) { e.preventDefault(); if (!e.repeat) bushAction(); }
+  const arrow = ARROWS[e.key];
+  if (n && !c && e.altKey && arrow) {
+    e.preventDefault();
+    if (e.shiftKey) { if (!e.repeat) aimBush(n, arrow); }
+    else moveByArrow(n, arrow);
     return;
   }
   const act = c ? { enter: n && (() => startEdit(n)), z: e.shiftKey ? redoFn : undoFn, y: redoFn, c: n && (() => copy(n)), x: n && (() => cut(n)), v: n && (() => paste(n)) }[k]
-    : e.altKey ? n && {
-      [nav.previous]: () => move(n, -1), [nav.next]: () => move(n, 1), [nav.parent]: () => outdent(n), [nav.child]: () => indent(n)
-    }[e.key]
-    : n && {
+    : !e.altKey && n && {
       Tab: () => addChild(n), Enter: () => (e.shiftKey ? startEdit(n, true) : addSibling(n)), Delete: () => remove(n), F2: () => startEdit(n), ' ': () => toggle(n),
       [nav.parent]: () => !isTop(n) && p && go(p), [nav.child]: () => n.children.length && !n.fold && go(n.children[0]),
       // Shift+стрелка — направленное свёртка/развёртка списка под узлом (идемпотентно), без Shift — соседи

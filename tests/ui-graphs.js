@@ -61,6 +61,7 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     const east = paths().filter((p) => ['Branch 1', 'Branch 2', 'Branch 3'].includes(p.__data__.target.payload.ref.text));
     const origins = east.map((p) => p.getPointAtLength(0).x).sort((a, b) => a - b);
     check(origins.length === 3 && origins[0] < origins[1] && origins[1] === origins[2], 'three direct branches share one visible east trunk');
+    check(east.every((p) => p.getAttribute('d').includes('C')), 'fan-out uses cubic curves on a newly added root');
     clickTitle('Branch 1'); press('Tab'); await nameEdit('Descendant');
     check(paths().some((p) => p.__data__.source.payload.ref.text === 'Branch 1' && p.__data__.target.payload.ref.text === 'Descendant'), 'branches still accept descendants');
     press('z', document, { ctrlKey: true }); await pause();
@@ -83,19 +84,48 @@ const paths = () => [...svg.querySelectorAll('.markmap-link')].filter((el) => ge
     await cmds.orientation(); await pause();
     clickTitle('Second'); press('Delete'); await pause();
     check(!title('Second') && !title('Independent branch') && title('First'), 'removing one graph does not affect the others');
-    await loadMd('# Shortcuts\n\n- A\n- B\n  - Detail\n- C\n', null); await pause();
+    await loadMd('# Shortcuts\n\n- A\n- B\n  - Detail\n- C\n  - C1\n  - C2\n- D\n', null); await pause();
     const shortcut = (arrow, mods = {}) => press('Arrow' + arrow, document, { altKey: true, shiftKey: true, ...mods });
-    clickTitle('B'); shortcut('Up'); await pause();
-    check(root.children.map((n) => n.bush).join() === '0,1,0', 'Alt+Shift+Up splits a direct branch into its own bush');
-    clickTitle('C'); shortcut('Right'); await pause();
-    check(root.children.map((n) => n.bush).join() === '0,1,1', 'Alt+Shift+Right moves into the next bush');
-    shortcut('Left', { repeat: true }); await pause();
-    check(root.children[2].bush === 1, 'holding a shortcut does not cycle through bushes');
-    shortcut('Left'); await pause();
-    check(root.children.map((n) => n.bush).join() === '0,1,0' && root.children[1].children[0].text === 'Detail',
-      'Alt+Shift+Left moves into the previous bush without changing hierarchy');
-    clickTitle('C'); press('ArrowUp', document, { altKey: true }); await pause();
-    check(root.children.map((n) => n.text).join() === 'A,C,B', 'plain Alt+Up still reorders branches');
+    const alt = (arrow) => press('Arrow' + arrow, document, { altKey: true });
+    const angle = (text) => direction(center(title('Shortcuts')), center(title(text)));
+    const group = (text) => root.children.find((n) => n.text === text).bush;
+    clickTitle('B'); shortcut('Left'); await pause();
+    check(near(angle('B'), 180) && group('A') !== group('B'), 'Alt+Shift+Left creates a bush on the left of an existing map');
+    check(paths().some((p) => p.__data__.target.payload.ref.text === 'A' && p.getAttribute('d').includes('C')), 'new bush fans out smoothly on an existing root');
+    clickTitle('Detail'); alt('Right'); await pause();
+    check(group('B') === group('Detail') && !root.children.find((n) => n.text === 'B').children.length,
+      'Alt+Right toward the root promotes within a west bush');
+    clickTitle('Detail'); alt('Up'); await pause();
+    check(center(title('Detail')).y < center(title('B')).y, 'Alt+Up in a west bush reorders within the bush');
+    clickTitle('A'); shortcut('Left'); await pause();
+    check(group('A') === group('B'), 'Alt+Shift+Left moves to the existing west bush');
+    shortcut('Right', { repeat: true }); await pause();
+    check(group('A') === group('B'), 'holding the transfer shortcut does not repeat it');
+    shortcut('Right'); await pause();
+    check(group('A') === group('C') && group('A') !== group('B'), 'Alt+Shift+Right moves to the existing east bush');
+
+    clickTitle('C'); shortcut('Up'); await pause();
+    check(near(angle('C'), 270) && center(title('C1')).y < center(title('C')).y && center(title('C1')).x < center(title('C2')).x,
+      'Alt+Shift+Up creates an upper bush with its descendants above and siblings side by side');
+    const upper = title('C').closest('.markmap-node');
+    const upperLink = paths().find((p) => p.__data__.target.payload.ref.text === 'C1');
+    const cy = +upper.querySelector('circle').getAttribute('cy');
+    check(cy < -6 && Math.abs(upperLink.getPointAtLength(0).y - upper.__data__.state.rect.y - cy) < 0.01,
+      'upper bush fold control stays outside the label and on the curve');
+    clickTitle('C2'); alt('Left'); await pause();
+    check(center(title('C2')).x < center(title('C1')).x, 'Alt+Left reorders the siblings of an upper bush to the left');
+    clickTitle('C1'); alt('Up'); await pause();
+    check(root.children.find((n) => n.text === 'C').children[0].children[0].text === 'C1',
+      'Alt+Up away from the root demotes in an upper bush');
+    alt('Down'); await pause();
+    check(root.children.find((n) => n.text === 'C').children.map((n) => n.text).join() === 'C2,C1',
+      'Alt+Down toward the root promotes in an upper bush');
+    const rotated = src.value;
+    await loadMd(rotated, null); await pause();
+    check(near(angle('C'), 270) && title('C1'), 'the new compass orientation survives reopening');
+    clickTitle('D'); shortcut('Down'); await pause();
+    check(near(angle('D'), 90) && new Set(root.children.map((n) => n.bush)).size === 4,
+      'Alt+Shift+Down creates a fourth bush below the root');
     const wide = 'Detailed branch '.repeat(14).trim();
     await loadMd(`# Autofit\n\n- Parent\n  - ${wide}\n- Anchor\n`, null); await pause();
     const canvas = svg.getBoundingClientRect();
