@@ -1026,16 +1026,18 @@ function goByArrow(n, arrow) {
   const length = (d, a) => a === 'x' ? d.state.rect.width : (titleH.get(d) || d.state.rect.height);
   const r = origin.state.rect;
   const start = r[axis], end = start + length(origin, axis), side = r[cross], width = length(origin, cross);
-  let nearest, best = Infinity;
+  let nearest, best = Infinity, inLane = false;
   (function visit(d) {
     if (d !== origin && !d.payload.forest) {
       const box = d.state.rect, along = box[axis], lane = box[cross], span = length(d, cross);
       const ahead = sign > 0 ? along - end : start - along - length(d, axis);
       if (ahead >= 0) {
         const gap = Math.max(0, lane - side - width, side - lane - span);
-        // Предпочитаем узлы по той же полосе, а не близкие по диагонали.
+        const aligned = gap === 0;
         const score = ahead + 2 * gap + Math.abs(lane + span / 2 - side - width / 2) / 4;
-        if (score < best) { nearest = d; best = score; }
+        if ((aligned && !inLane) || (aligned === inLane && score < best)) {
+          nearest = d; best = score; inLane = aligned;
+        }
       }
     }
     if (!d.payload.fold) d.children.forEach(visit);

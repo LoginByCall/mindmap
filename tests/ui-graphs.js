@@ -257,6 +257,13 @@ const rightTree = (parent, ...children) => {
       clickTitle(name); press('Arrow' + inward);
       check(sel?.text === 'Polar', `${inward} from ${name} selects the root rather than a closer descendant`);
     }
+    const children = (prefix) => Array.from({ length: 14 }, (_, i) => `  - ${prefix} ${i + 1}`).join('\n');
+    await loadMd(`# Diagram\n\n## Spartaphone\n\n- Понятия\n${children('Термин')}\n- Круги\n${children('Круг')}\n\n## Другой граф\n`, null);
+    await pause();
+    clickTitle('Понятия'); press('ArrowDown');
+    check(sel?.text === 'Круги', 'Down prefers a node in the same column over closer diagonal descendants');
+    press('ArrowUp');
+    check(sel?.text === 'Понятия', 'Up returns along the same column');
     await loadMd('# Tree\n\n- Parent\n  - First\n  - Second\n', null); await pause();
     clickTitle('First'); press('ArrowDown');
     check(sel?.text === 'Second', 'Down selects the node below in a regular horizontal tree');
