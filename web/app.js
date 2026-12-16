@@ -101,7 +101,8 @@ const HELP = `# Mind Map
 `;
 
 let root, file = null, dirty = false, sel = null, clip = null, editing = null;
-let lastMd = '', undo = [], redo = [], parents = new Map();
+let lastMd = '', undo = [], redo = [];
+const parents = new Map();
 const MAX_BUSHES = RADIAL_DIRECTIONS.length;
 const isForest = () => root.virtual && root.children.some((n) => n.radial);
 const isTop = (n) => n === root || (isForest() && parents.get(n) === root);
@@ -111,9 +112,8 @@ const bushParent = (n) => { const p = parents.get(n); return p?.kind === 'h' && 
 const implicitBushes = (n) => n.radial && !n.children.some((c) => c.bush != null);
 const bushId = (n, i, implicit) => n.bush ?? (implicit ? Math.min(i, MAX_BUSHES - 1) : 0);
 function bushes(p) {
-  const groups = Array.from({ length: MAX_BUSHES }, () => []), implicit = implicitBushes(p);
-  p.children.forEach((n, i) => groups[bushId(n, i, implicit)].push(n));
-  return groups.filter((g) => g.length);
+  const implicit = implicitBushes(p);
+  return groupBushes(p.children, (n, i) => bushId(n, i, implicit));
 }
 let recent = [];
 try { recent = JSON.parse(localStorage.recentFiles || '[]'); if (!Array.isArray(recent)) recent = []; } catch { /* хранилище недоступно — история будет только в этой сессии */ }
@@ -233,27 +233,30 @@ function titleHtml(n, num, radiant) {
   return `<div class="mm-t${on ? ' mm-done' : ''}${radiant ? ' mm-start' : ''}">` + (num ? `<span class="mm-num">${num}.</span> ` : '')
     + (cb ? `<span class="mm-cb" data-cb title="${t('Отметить')}">${on ? '☑' : '☐'}</span> ${html(n.text.slice(cb[0].length))}` : html(n.text)) + '</div>';
 }
-function toINode(n, inh, num, bush) {
+function toINode(n, parent, inh, num, bush) {
+  if (parent) parents.set(n, parent);
   const color = n.color || inh, radial = isRadial(n), forest = n === root && isForest();
   const implicit = radial && implicitBushes(n);
-  const children = n.children.map((c, i) => toINode(c, color, n.ol && n.ol + i, radial ? bushId(c, i, implicit) : undefined));
+  const children = n.children.map((c, i) => toINode(c, n, color, n.ol && n.ol + i, radial ? bushId(c, i, implicit) : undefined));
   return { content: titleHtml(n, num, radial) + notesHtml(n), children,
     payload: { ref: n, fold: !forest && n.fold && n.children.length ? 1 : 0, color, radial, forest, bush } };
 }
 async function draw(fit) {
-  parents = new Map();
-  (function idx(n) { for (const c of n.children) { parents.set(c, n); idx(c); } })(root);
+  parents.clear();
   await mm.setData(toINode(root));
   if (fit) await mm.fit();
   await highlight();
   updateListsBtn();
 }
-function findD(n) {
-  let r = null;
-  (function w(d) { if (d.payload.ref === n) r = d; else d.children?.forEach(w); })(mm.state.data);
-  return r;
+function findD(n, d = mm.state.data) {
+  if (d.payload.ref === n) return d;
+  for (const c of d.children) {
+    const match = findD(n, c);
+    if (match) return match;
+  }
+  return null;
 }
-const findEl = (n) => { const d = findD(n); return [...svg.querySelectorAll('g.markmap-node')].find((g) => g.__data__ === d); };
+const findEl = (n) => mm.findElement(findD(n))?.g;
 const highlight = () => mm.setHighlight((sel && findD(sel)) || null);
 
 function visibleAnchor(n) {
@@ -419,15 +422,19 @@ function planBushMove(groups, n, dest) {
   const from = groups.findIndex((group) => group.includes(n));
   const to = dest ? groups.findIndex((group) => group.includes(dest)) : groups.length;
   if (from < 0 || to < 0 || from === to || (!dest && !canSplitBush(groups, groups[from]))) return null;
-  const next = groups.map((group) => group.filter((c) => c !== n));
-  if (dest) next[to].push(n); else next.push([n]);
-  return next.filter((group) => group.length);
+  const removed = groups[from].length === 1 ? from : -1;
+  return { to, removed, count: groups.length + Number(!dest) - Number(removed !== -1) };
 }
 async function changeBush(n, dest) {
   const p = bushParent(n); if (!p) return;
-  const groups = planBushMove(bushes(p), n, dest); if (!groups) return;
+  const groups = bushes(p), plan = planBushMove(groups, n, dest); if (!plan) return;
+  const { to, removed } = plan, slot = (i) => i - (removed !== -1 && i > removed ? 1 : 0);
+  const target = slot(to);
   p.radial = true;
-  groups.forEach((group, i) => group.forEach((c) => { c.bush = i; }));
+  groups.forEach((group, i) => {
+    const index = slot(i);
+    for (const c of group) c.bush = c === n ? target : index;
+  });
   sel = n; await commit();
   const d = findD(n); if (sel === n && d) await mm.ensureVisible(d);
 }
@@ -643,11 +650,11 @@ function beginBushDrag() {
   if (!p || mm.options.vertical) return;
   const groups = bushes(p), zones = [];
   groups.forEach((group, i) => {
-    const dest = group[0], next = planBushMove(groups, drag.n, dest);
-    if (next) zones.push({ dest, next, direction: RADIAL_DIRECTIONS[i], label: `${t('Куст')} ${i + 1}` });
+    const dest = group[0], plan = planBushMove(groups, drag.n, dest);
+    if (plan) zones.push({ dest, count: plan.count, direction: RADIAL_DIRECTIONS[i], label: `${t('Куст')} ${i + 1}` });
   });
-  const next = planBushMove(groups, drag.n, null);
-  if (next) zones.unshift({ dest: null, next, direction: RADIAL_DIRECTIONS[groups.length], label: t('Новый куст') });
+  const plan = planBushMove(groups, drag.n, null);
+  if (plan) zones.unshift({ dest: null, count: plan.count, direction: RADIAL_DIRECTIONS[groups.length], label: t('Новый куст') });
   if (!zones.length) return;
   const rays = Array.from({ length: MAX_BUSHES }, () => div('mm-bush-ray'));
   bushOverlay.append(...rays);
@@ -678,11 +685,11 @@ function bushDropAt(e) {
     if (!active && e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) active = zone;
     zone.el.classList.toggle('active', zone === active);
   }
-  const dirs = active ? RADIAL_DIRECTIONS.slice(0, active.next.length) : [];
+  const count = active?.count ?? 0;
   rays.forEach((ray, i) => {
-    ray.hidden = !dirs[i];
-    if (!dirs[i]) return;
-    const [dx, dy] = dirs[i];
+    ray.hidden = i >= count;
+    if (ray.hidden) return;
+    const [dx, dy] = RADIAL_DIRECTIONS[i];
     Object.assign(ray.style, { left: `${x}px`, top: `${y}px`, width: `${radius - 23}px`, transform: `rotate(${Math.atan2(dy, dx)}rad)` });
   });
   return active && { bush: active.dest };

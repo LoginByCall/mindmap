@@ -4,6 +4,13 @@ const FAN_HANDLE = RADIAL_GAP / 3;
 const RADIAL_DIRECTIONS = [[1, 0], [-1, 0], [0, -1], [0, 1]];
 const STEM = 16, INDENT = 32, VGAP = 10;
 
+// Пустые номера не занимают места на карте: направления идут по занятым номерам.
+function groupBushes(children, idOf) {
+  const groups = [];
+  children.forEach((child, i) => { (groups[idOf(child, i)] ||= []).push(child); });
+  return groups.filter(Boolean);
+}
+
 function graphNodes(d, nodes = []) {
   nodes.push(d);
   if (!d.payload.fold) for (const c of d.children) graphNodes(c, nodes);
@@ -42,17 +49,12 @@ function layoutOutline(d) {
 
 function layoutRays(d) {
   if (d.payload.fold) return;
-  const bushes = new Map();
-  d.children.forEach((child, i) => {
-    const id = child.payload.bush ?? i;
-    if (!bushes.has(id)) bushes.set(id, []);
-    bushes.get(id).push(child);
-  });
-  const directions = RADIAL_DIRECTIONS.slice(0, bushes.size);
+  const groups = groupBushes(d.children, (child, i) => child.payload.bush ?? i);
+  const directions = RADIAL_DIRECTIONS.slice(0, groups.length);
   const { rect: r, size } = d.state;
   const cx = r.x + r.width / 2, cy = r.y + size[1] / 2;
-  [...bushes.keys()].sort((a, b) => a - b).forEach((id, i) => {
-    const ray = directions[i], [dx, dy] = ray, children = bushes.get(id);
+  groups.forEach((children, i) => {
+    const ray = directions[i], [dx, dy] = ray;
     const fan = children.length > 1;
     const sx = Math.abs(dy), sy = Math.abs(dx);
     let span = 0;
