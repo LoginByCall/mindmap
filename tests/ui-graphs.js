@@ -239,36 +239,67 @@ const rightTree = (parent, ...children) => {
     check(!title(wide) && sel?.text === 'Parent', 'collapse all transfers a hidden selection to its visible ancestor');
     context(svg); item('Развернуть всё').click(); await pause();
     check(title(wide)?.getBoundingClientRect().right <= canvas.right && sel?.text === 'Parent', 'expand all fits the map and keeps the selection');
-    await loadMd('# Compass <!-- markmap: radial -->\n\n- East\n- West\n- North\n  - Northern child\n- South\n\n# Island <!-- markmap: radial -->\n', null); await pause();
-    for (const [key, name, reverse] of [['Right', 'East', 'Left'], ['Left', 'West', 'Right'], ['Up', 'North', 'Down'], ['Down', 'South', 'Up']]) {
-      clickTitle('Compass'); press('Arrow' + key);
-      check(sel?.text === name, `Arrow${key} selects the ${name} bush on the canvas`);
-      press('Arrow' + reverse);
-      check(sel?.text === 'Compass', `Arrow${reverse} returns from the ${name} bush by geometry`);
-    }
-    clickTitle('North'); press('ArrowRight');
-    check(sel?.text === 'Northern child', 'Right follows the right-growing subtree of the north heading');
-    clickTitle('North'); press(' '); await pause(); press('ArrowRight');
-    check(sel?.text === 'East' && !title('Northern child'), 'Right selects a visible neighbor instead of a folded descendant');
-    clickTitle('East'); press('ArrowRight');
-    check(sel?.text === 'Island', 'arrows can cross to a separate graph on the same canvas');
-    await loadMd('# Polar <!-- markmap: radial -->\n\n- E <!-- markmap: bush: 0 -->\n  - A wide branch far to the east of the root\n- W <!-- markmap: bush: 1 -->\n  - West child\n- N <!-- markmap: bush: 2 -->\n  - N1\n  - N2\n  - N3\n  - N4\n  - N5\n- N extra <!-- markmap: bush: 2 -->\n- S <!-- markmap: bush: 3 -->\n  - S1\n  - S2\n  - S3\n  - S4\n  - S5\n', null); await pause();
-    for (const [name, inward] of [['N', 'Down'], ['N extra', 'Down'], ['S', 'Up'], ['W', 'Right'], ['E', 'Left']]) {
-      clickTitle(name); press('Arrow' + inward);
-      check(sel?.text === 'Polar', `${inward} from ${name} selects the root rather than a closer descendant`);
-    }
-    const children = (prefix) => Array.from({ length: 14 }, (_, i) => `  - ${prefix} ${i + 1}`).join('\n');
-    await loadMd(`# Diagram\n\n## Spartaphone\n\n- Понятия\n${children('Термин')}\n- Круги\n${children('Круг')}\n\n## Другой граф\n`, null);
-    await pause();
-    clickTitle('Понятия'); press('ArrowDown');
-    check(sel?.text === 'Круги', 'Down prefers a node in the same column over closer diagonal descendants');
-    press('ArrowUp');
-    check(sel?.text === 'Понятия', 'Up returns along the same column');
-    await loadMd('# Tree\n\n- Parent\n  - First\n  - Second\n', null); await pause();
-    clickTitle('First'); press('ArrowDown');
-    check(sel?.text === 'Second', 'Down selects the node below in a regular horizontal tree');
-    press('ArrowLeft');
-    check(sel?.text === 'Parent', 'Left selects the node to the left in a regular horizontal tree');
+    const step = (key, expected, label) => { press('Arrow' + key); check(sel?.text === expected, label); };
+    // Вправо: глубже по дереву; у крайнего пункта — ближайший к горизонтали узел правее.
+    // Влево: к родителю; у заголовка куста — к корню; из корня — в левый куст и далее зеркально.
+    await loadMd('# Root <!-- markmap: radial -->\n\n- E <!-- markmap: bush: 0 -->\n  - E1\n    - E1a\n  - E2\n  - E3\n- W <!-- markmap: bush: 1 -->\n  - W1\n    - W1a\n- N <!-- markmap: bush: 2 -->\n  - N1\n  - N2\n- S <!-- markmap: bush: 3 -->\n', null); await pause();
+    clickTitle('Root'); step('Right', 'E', 'Right from the root enters the east bush');
+    step('Right', 'E1', 'Right goes deeper to the first child');
+    step('Right', 'E1a', 'Right goes deeper again');
+    step('Left', 'E1', 'Left returns to the parent');
+    step('Left', 'E', 'Left returns to the bush heading');
+    step('Left', 'Root', 'Left from the bush heading returns to the root');
+    step('Left', 'W', 'Left from the root enters the west bush');
+    step('Right', 'W1', 'Right in the west bush goes deeper to its child');
+    step('Right', 'W1a', 'Right goes deeper in the west bush');
+    step('Left', 'W1', 'Left in the west bush returns to the parent');
+    step('Left', 'W', 'Left in the west bush returns to its heading');
+
+    // Ожидание запасного шага считаем по DOM независимо от кода навигации: узел в нужную сторону, ближайший по оси, при равенстве — ближе к линии.
+    const nearestByCanvas = (from, key) => {
+      const [dx, dy] = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[key];
+      const box = (label) => title(label).getBoundingClientRect();
+      const o = box(from), cy = (r) => r.y + r.height / 2, cx = (r) => r.x + r.width / 2;
+      const labels = [...svg.querySelectorAll('.mm-t')].map((el) => el.textContent).filter((s) => s !== from);
+      return labels.map((s) => ({ s, r: box(s) })).map(({ s, r }) => ({ s,
+        ahead: dy ? (cy(r) - cy(o)) * dy : (cx(r) - cx(o)) * dx, gap: Math.abs(dy ? cx(r) - cx(o) : cy(r) - cy(o)) }))
+        .filter(({ ahead }) => ahead > 0).sort((a, b) => (a.ahead + a.gap * 3) - (b.ahead + b.gap * 3) || a.gap - b.gap)[0].s;
+    };
+    // Вверх/вниз: сосед под общим родителем; на краю — тот же шаг для родителя; затем весь холст.
+    clickTitle('E'); step('Down', 'S', 'Down from a heading takes the sibling below it under the shared parent');
+    clickTitle('E1'); step('Down', 'E2', 'Down from a row moves to the next row below');
+    step('Down', 'E3', 'Down continues to the last row');
+    step('Down', 'S', 'Down from the last row has no lower sibling and takes the sibling below at the parent level');
+    step('Up', 'E', 'Up from the south heading takes the sibling above it under the shared parent');
+    step('Up', 'N', 'Up from the east heading takes the sibling above it under the shared parent');
+    clickTitle('E3'); step('Up', 'E2', 'Up from the last row returns to the previous row');
+    clickTitle('E1'); step('Up', 'N', 'Up from the top row has no upper sibling and takes the sibling above at the parent level');
+    clickTitle('E1'); step('Down', 'E2', 'Down from a node with children still moves to the next row');
+    clickTitle('E1a'); step('Down', 'E2', 'Down from a leaf climbs to its parent and takes the next sibling');
+    step('Up', 'E1', 'Up from a leaf returns to the previous sibling of its parent chain');
+    clickTitle('E2'); step('Up', 'E1', 'Up from a middle row returns to the previous one');
+    clickTitle('W'); step('Down', nearestByCanvas('W', 'ArrowDown'), 'Down in the west bush has no lower row and takes the nearest node on the canvas');
+    clickTitle('W1'); step('Left', 'W', 'Left from the west row returns to the west heading');
+    clickTitle('W1'); step('Right', 'W1a', 'Right goes deeper inside the west bush');
+    clickTitle('W'); step('Right', 'W1', 'Right from the west heading enters its child');
+
+    // Свёрнутые ветки пропускаются: структурного шага нет — работает геометрия полотна.
+    clickTitle('E'); press(' '); await pause();
+    clickTitle('Root'); step('Right', 'E', 'Right still reaches a folded bush heading');
+    step('Right', nearestByCanvas('E', 'ArrowRight'), 'Right from a folded heading has no child: nearest node to the right on the canvas');
+    clickTitle('E'); press(' '); await pause();
+    clickTitle('E3'); step('Down', 'S', 'Down from the lowest row takes the sibling below at the parent level');
+    clickTitle('E1'); step('Up', 'N', 'Up from the top row takes the sibling above at the parent level');
+    // Верхний и нижний кусты растут вправо: их строки идут сверху вниз.
+    clickTitle('N'); step('Right', 'N1', 'Right from the north heading enters its first row');
+    step('Down', 'N2', 'Down moves to the next north row');
+    step('Left', 'N', 'Left from the north row returns to the north heading');
+    step('Left', 'Root', 'Left from the north heading returns to the root');
+    clickTitle('N2'); step('Up', 'N1', 'Up returns to the previous north row');
+
+    // Выше самого верхнего узла некуда — выделение остаётся на месте.
+    await loadMd('# Lone <!-- markmap: radial -->\n\n- Top\n', null); await pause();
+    clickTitle('Lone'); step('Up', 'Lone', 'Up above the topmost node keeps the selection in place');
     console.log('SMOKE ALL PASSED');
   } catch (e) { console.log('SMOKE ' + e.message); }
 })();

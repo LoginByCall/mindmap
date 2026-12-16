@@ -1025,31 +1025,66 @@ function go(n, d = n && findD(n)) {
   sel = n; mm.setHighlight(d || null);
   if (d) mm.ensureVisible(d);
 }
-function goByArrow(n, arrow) {
+// Навигация стрелками: сначала по структуре дерева, а если там некуда — по геометрии полотна.
+const titleCenter = (d) => ({ x: d.state.rect.x + d.state.rect.width / 2, y: d.state.rect.y + (titleH.get(d) || d.state.rect.height) / 2 });
+// Видимые потомки узла; у куста они упорядочены поперёк луча, поэтому сортируем по экрану.
+function shownChildren(n) {
+  const d = findD(n);
+  if (!d || d.payload.fold) return [];
+  const kids = n.children.filter((c) => findD(c));
+  const [fx, fy] = d.state.flow || ARROWS.ArrowRight;
+  return fy ? kids.slice().sort((a, b) => titleCenter(findD(a)).x - titleCenter(findD(b)).x) : kids;
+}
+function goByArrow(n, [dx, dy]) {
   const origin = findD(n); if (!origin) return;
-  // У заголовка куста стрелка вдоль входящей связи ведёт к корню, даже если потомок ближе на экране.
-  if (origin.state.ray && dot(origin.state.ray, arrow) === -1) return go(parents.get(n));
-  const [dx, dy] = arrow, axis = dx ? 'x' : 'y', cross = dx ? 'y' : 'x', sign = dx || dy;
-  const length = (d, a) => a === 'x' ? d.state.rect.width : (titleH.get(d) || d.state.rect.height);
-  const r = origin.state.rect;
-  const start = r[axis], end = start + length(origin, axis), side = r[cross], width = length(origin, cross);
-  let nearest, best = Infinity, inLane = false;
+  if (dy) {
+    // Строк ниже нет: сосед под общим родителем; на краю — тот же шаг для родителя; затем весь холст.
+    const o = titleCenter(origin);
+    for (let current = n, p = parents.get(n); p; current = p, p = parents.get(p)) {
+      // Сосед должен лежать выше/ниже по экрану, а не просто идти следующим в списке детей.
+      const kids = shownChildren(p).map((c) => findD(c)).filter((d) => (titleCenter(d).y - o.y) * dy > 0);
+      kids.sort((a, b) => (titleCenter(a).y - titleCenter(b).y) * dy);
+      // Из соседей уровня берём ближайший к текущему узлу; для родителя — ближайший к вертикали текущего.
+      const me = findD(current), sameLevel = p === parents.get(n);
+      const pick = sameLevel ? kids.find((d) => (titleCenter(d).y - titleCenter(me).y) * dy > 0) : kids[0];
+      if (pick) return go(pick.payload.ref, pick);
+    }
+    // Структура закончилась: ближайший к вертикали узел в указанную сторону относительно всего полотна.
+    let best, bestScore = Infinity;
+    (function visit(d) {
+      if (d !== origin && !d.payload.forest) {
+        const c = titleCenter(d), ahead = (c.y - o.y) * dy;
+        if (ahead > 0) {
+          const score = ahead + Math.abs(c.x - o.x) * 3;
+          if (score < bestScore) { best = d; bestScore = score; }
+        }
+      }
+      if (!d.payload.fold) d.children.forEach(visit);
+    })(mm.state.data);
+    if (best) go(best.payload.ref, best);
+    return;
+  }
+  // Вправо: глубже по дереву. Влево: к родителю; у заголовка куста — к корню.
+  if (dx > 0 && shownChildren(n).length) return go(shownChildren(n)[0]);
+  if (dx < 0) {
+    const p = parents.get(n);
+    if (p) return go(p);
+  }
+  // Структура закончилась: ближайший к горизонтали узел в указанную сторону.
+  const o = titleCenter(origin), reach = origin.state.rect.width / 2;
+  let best, bestScore = Infinity, aligned = false;
   (function visit(d) {
     if (d !== origin && !d.payload.forest) {
-      const box = d.state.rect, along = box[axis], lane = box[cross], span = length(d, cross);
-      const ahead = sign > 0 ? along - end : start - along - length(d, axis);
+      const c = titleCenter(d), ahead = (c.x - o.x) * dx - reach - d.state.rect.width / 2;
       if (ahead >= 0) {
-        const gap = Math.max(0, lane - side - width, side - lane - span);
-        const aligned = gap === 0;
-        const score = ahead + 2 * gap + Math.abs(lane + span / 2 - side - width / 2) / 4;
-        if ((aligned && !inLane) || (aligned === inLane && score < best)) {
-          nearest = d; best = score; inLane = aligned;
-        }
+        const gap = Math.abs(c.y - o.y), same = gap <= (titleH.get(d) || d.state.rect.height) / 2;
+        const score = ahead + gap * 2;
+        if ((same && !aligned) || (same === aligned && score < bestScore)) { best = d; bestScore = score; aligned = same; }
       }
     }
     if (!d.payload.fold) d.children.forEach(visit);
   })(mm.state.data);
-  if (nearest) go(nearest.payload.ref, nearest);
+  if (best) go(best.payload.ref, best);
 }
 
 // ---------- старт ----------
