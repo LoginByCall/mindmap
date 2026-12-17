@@ -1027,28 +1027,53 @@ function go(n, d = n && findD(n)) {
 }
 // Навигация стрелками: сначала по структуре дерева, а если там некуда — по геометрии полотна.
 const titleCenter = (d) => ({ x: d.state.rect.x + d.state.rect.width / 2, y: d.state.rect.y + (titleH.get(d) || d.state.rect.height) / 2 });
-// Видимые потомки узла; у куста они упорядочены поперёк луча, поэтому сортируем по экрану.
-function shownChildren(n) {
-  const d = findD(n);
-  if (!d || d.payload.fold) return [];
-  const kids = n.children.filter((c) => findD(c));
-  const [fx, fy] = d.state.flow || ARROWS.ArrowRight;
-  return fy ? kids.slice().sort((a, b) => titleCenter(findD(a)).x - titleCenter(findD(b)).x) : kids;
-}
-function goByArrow(n, [dx, dy]) {
+function goByArrow(n, arrow) {
   const origin = findD(n); if (!origin) return;
-  if (dy) {
-    // Строк ниже нет: сосед под общим родителем; на краю — тот же шаг для родителя; затем весь холст.
-    const o = titleCenter(origin);
-    for (let current = n, p = parents.get(n); p; current = p, p = parents.get(p)) {
-      // Сосед должен лежать выше/ниже по экрану, а не просто идти следующим в списке детей.
-      const kids = shownChildren(p).map((c) => findD(c)).filter((d) => (titleCenter(d).y - o.y) * dy > 0);
-      kids.sort((a, b) => (titleCenter(a).y - titleCenter(b).y) * dy);
-      // Из соседей уровня берём ближайший к текущему узлу; для родителя — ближайший к вертикали текущего.
-      const me = findD(current), sameLevel = p === parents.get(n);
-      const pick = sameLevel ? kids.find((d) => (titleCenter(d).y - titleCenter(me).y) * dy > 0) : kids[0];
-      if (pick) return go(pick.payload.ref, pick);
+  const [dx, dy] = arrow, o = titleCenter(origin);
+  const select = (d) => go(d.payload.ref, d);
+  const parent = (d) => {
+    const p = parents.get(d.payload.ref);
+    return p && !(p === root && isForest()) ? findD(p) : null;
+  };
+  const nearestAcross = (kids, axis, ray) => {
+    let best, gap = Infinity;
+    for (const d of kids) {
+      if (ray && d.state.ray !== ray) continue;
+      const distance = Math.abs(titleCenter(d)[axis] - o[axis]);
+      if (distance < gap) { best = d; gap = distance; }
     }
+    return best;
+  };
+
+  if (origin.payload.radial && !mm.options.vertical) {
+    const heading = !origin.payload.fold && nearestAcross(origin.children, dx ? 'y' : 'x', RADIAL_DIRECTIONS[bushSide(arrow)]);
+    if (heading) return select(heading);
+  } else if (origin.state.ray && dot(origin.state.ray, arrow) < 0) {
+    return select(parent(origin));
+  } else if (dx) {
+    // Северный и южный кусты раскрываются вправо, западный — влево.
+    const outward = origin.state.flow?.[0] || 1;
+    const target = dx === outward
+      ? !origin.payload.fold && nearestAcross(origin.children, 'y')
+      : !origin.state.ray && parent(origin);
+    if (target) return select(target);
+  } else {
+    for (let current = origin, p; (p = parent(current)); current = p) {
+      const y = titleCenter(current).y, ray = current.state.ray;
+      // У заголовков общий родитель в Markdown, но соседи по ряду — только в том же кусте.
+      if (ray?.[1]) break;
+      let best, ahead = Infinity, gap = Infinity;
+      for (const d of p.children) {
+        if (d === current || d.state.ray !== ray) continue;
+        const c = titleCenter(d), step = (c.y - y) * dy, across = Math.abs(c.x - o.x);
+        if ((c.y - o.y) * dy > 0 && step > 0 && (step < ahead || (step === ahead && across < gap))) {
+          best = d; ahead = step; gap = across;
+        }
+      }
+      if (best) return select(best);
+    }
+  }
+  if (dy) {
     // Структура закончилась: ближайший к вертикали узел в указанную сторону относительно всего полотна.
     let best, bestScore = Infinity;
     (function visit(d) {
@@ -1061,17 +1086,11 @@ function goByArrow(n, [dx, dy]) {
       }
       if (!d.payload.fold) d.children.forEach(visit);
     })(mm.state.data);
-    if (best) go(best.payload.ref, best);
+    if (best) select(best);
     return;
   }
-  // Вправо: глубже по дереву. Влево: к родителю; у заголовка куста — к корню.
-  if (dx > 0 && shownChildren(n).length) return go(shownChildren(n)[0]);
-  if (dx < 0) {
-    const p = parents.get(n);
-    if (p) return go(p);
-  }
   // Структура закончилась: ближайший к горизонтали узел в указанную сторону.
-  const o = titleCenter(origin), reach = origin.state.rect.width / 2;
+  const reach = origin.state.rect.width / 2;
   let best, bestScore = Infinity, aligned = false;
   (function visit(d) {
     if (d !== origin && !d.payload.forest) {
@@ -1084,7 +1103,7 @@ function goByArrow(n, [dx, dy]) {
     }
     if (!d.payload.fold) d.children.forEach(visit);
   })(mm.state.data);
-  if (best) go(best.payload.ref, best);
+  if (best) select(best);
 }
 
 // ---------- старт ----------

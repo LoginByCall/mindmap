@@ -239,21 +239,29 @@ const rightTree = (parent, ...children) => {
     check(!title(wide) && sel?.text === 'Parent', 'collapse all transfers a hidden selection to its visible ancestor');
     context(svg); item('Развернуть всё').click(); await pause();
     check(title(wide)?.getBoundingClientRect().right <= canvas.right && sel?.text === 'Parent', 'expand all fits the map and keeps the selection');
-    const step = (key, expected, label) => { press('Arrow' + key); check(sel?.text === expected, label); };
+    const step = (key, expected, label) => {
+      press('Arrow' + key);
+      check(sel?.text === expected, sel?.text === expected ? label : `${label}: expected ${expected}, got ${sel?.text}`);
+    };
     // Вправо: глубже по дереву; у крайнего пункта — ближайший к горизонтали узел правее.
     // Влево: к родителю; у заголовка куста — к корню; из корня — в левый куст и далее зеркально.
     await loadMd('# Root <!-- markmap: radial -->\n\n- E <!-- markmap: bush: 0 -->\n  - E1\n    - E1a\n  - E2\n  - E3\n- W <!-- markmap: bush: 1 -->\n  - W1\n    - W1a\n- N <!-- markmap: bush: 2 -->\n  - N1\n  - N2\n- S <!-- markmap: bush: 3 -->\n', null); await pause();
     clickTitle('Root'); step('Right', 'E', 'Right from the root enters the east bush');
-    step('Right', 'E1', 'Right goes deeper to the first child');
-    step('Right', 'E1a', 'Right goes deeper again');
+    step('Right', 'E2', 'Right enters the child closest to the heading’s horizontal line');
+    clickTitle('E1'); step('Right', 'E1a', 'Right goes deeper again');
     step('Left', 'E1', 'Left returns to the parent');
     step('Left', 'E', 'Left returns to the bush heading');
     step('Left', 'Root', 'Left from the bush heading returns to the root');
     step('Left', 'W', 'Left from the root enters the west bush');
-    step('Right', 'W1', 'Right in the west bush goes deeper to its child');
-    step('Right', 'W1a', 'Right goes deeper in the west bush');
-    step('Left', 'W1', 'Left in the west bush returns to the parent');
-    step('Left', 'W', 'Left in the west bush returns to its heading');
+    step('Left', 'W1', 'Left in the west bush goes deeper to its child');
+    step('Left', 'W1a', 'Left goes deeper in the west bush');
+    step('Right', 'W1', 'Right in the west bush returns to the parent');
+    step('Right', 'W', 'Right in the west bush returns to its heading');
+    step('Right', 'Root', 'Right from the west heading returns to the root');
+    step('Down', 'S', 'Down from the root enters the south bush');
+    step('Up', 'Root', 'Up from the south heading returns to the root');
+    step('Up', 'N', 'Up from the root enters the north bush');
+    step('Down', 'Root', 'Down from the north heading returns to the root rather than entering its tree');
 
     // Ожидание запасного шага считаем по DOM независимо от кода навигации: узел в нужную сторону, ближайший по оси, при равенстве — ближе к линии.
     const nearestByCanvas = (from, key) => {
@@ -266,36 +274,45 @@ const rightTree = (parent, ...children) => {
         .filter(({ ahead }) => ahead > 0).sort((a, b) => (a.ahead + a.gap * 3) - (b.ahead + b.gap * 3) || a.gap - b.gap)[0].s;
     };
     // Вверх/вниз: сосед под общим родителем; на краю — тот же шаг для родителя; затем весь холст.
-    clickTitle('E'); step('Down', 'S', 'Down from a heading takes the sibling below it under the shared parent');
     clickTitle('E1'); step('Down', 'E2', 'Down from a row moves to the next row below');
     step('Down', 'E3', 'Down continues to the last row');
-    step('Down', 'S', 'Down from the last row has no lower sibling and takes the sibling below at the parent level');
-    step('Up', 'E', 'Up from the south heading takes the sibling above it under the shared parent');
-    step('Up', 'N', 'Up from the east heading takes the sibling above it under the shared parent');
+    step('Down', nearestByCanvas('E3', 'ArrowDown'), 'Down from the last row falls back to the canvas, not another bush as a sibling');
     clickTitle('E3'); step('Up', 'E2', 'Up from the last row returns to the previous row');
-    clickTitle('E1'); step('Up', 'N', 'Up from the top row has no upper sibling and takes the sibling above at the parent level');
+    clickTitle('E1'); step('Up', nearestByCanvas('E1', 'ArrowUp'), 'Up from the top row falls back to the canvas');
     clickTitle('E1'); step('Down', 'E2', 'Down from a node with children still moves to the next row');
     clickTitle('E1a'); step('Down', 'E2', 'Down from a leaf climbs to its parent and takes the next sibling');
     step('Up', 'E1', 'Up from a leaf returns to the previous sibling of its parent chain');
     clickTitle('E2'); step('Up', 'E1', 'Up from a middle row returns to the previous one');
     clickTitle('W'); step('Down', nearestByCanvas('W', 'ArrowDown'), 'Down in the west bush has no lower row and takes the nearest node on the canvas');
-    clickTitle('W1'); step('Left', 'W', 'Left from the west row returns to the west heading');
-    clickTitle('W1'); step('Right', 'W1a', 'Right goes deeper inside the west bush');
-    clickTitle('W'); step('Right', 'W1', 'Right from the west heading enters its child');
 
     // Свёрнутые ветки пропускаются: структурного шага нет — работает геометрия полотна.
     clickTitle('E'); press(' '); await pause();
     clickTitle('Root'); step('Right', 'E', 'Right still reaches a folded bush heading');
     step('Right', nearestByCanvas('E', 'ArrowRight'), 'Right from a folded heading has no child: nearest node to the right on the canvas');
     clickTitle('E'); press(' '); await pause();
-    clickTitle('E3'); step('Down', 'S', 'Down from the lowest row takes the sibling below at the parent level');
-    clickTitle('E1'); step('Up', 'N', 'Up from the top row takes the sibling above at the parent level');
     // Верхний и нижний кусты растут вправо: их строки идут сверху вниз.
     clickTitle('N'); step('Right', 'N1', 'Right from the north heading enters its first row');
     step('Down', 'N2', 'Down moves to the next north row');
     step('Left', 'N', 'Left from the north row returns to the north heading');
-    step('Left', 'Root', 'Left from the north heading returns to the root');
     clickTitle('N2'); step('Up', 'N1', 'Up returns to the previous north row');
+
+    await loadMd('# Spartaphone\n\n- Понятия\n  - Термин\n- Круги\n- Сферы\n', null); await pause();
+    clickTitle('Понятия');
+    step('Right', 'Термин', 'Right enters that branch before the split');
+    step('Left', 'Понятия', 'Left returns to the branch heading before the split');
+    step('Down', 'Круги', 'Down selects the next heading within the original bush');
+    step('Up', 'Понятия', 'Up returns to the previous heading within the original bush');
+    alt('Left'); await pause();
+    step('Left', 'Термин', 'After the split Left follows the branch in its new west bush');
+    step('Right', 'Понятия', 'Right returns to the moved heading');
+    step('Right', 'Spartaphone', 'Right from the moved heading goes to the root');
+    step('Right', 'Круги', 'Right from the root skips the heading that moved west');
+    step('Down', 'Сферы', 'After the split Down stays within the east bush');
+    step('Up', 'Круги', 'Up returns to the new first heading in the east bush');
+    clickTitle('Круги'); step('Left', 'Spartaphone', 'Left returns to the root from the east bush');
+    step('Left', 'Понятия', 'Left from the root reaches the new west bush');
+    alt('Right'); await pause();
+    step('Right', 'Термин', 'After merging back Right again enters the same branch');
 
     // Выше самого верхнего узла некуда — выделение остаётся на месте.
     await loadMd('# Lone <!-- markmap: radial -->\n\n- Top\n', null); await pause();
