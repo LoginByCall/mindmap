@@ -11,7 +11,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
-  #bar { display: flex; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #bar { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--line); background: var(--panel); }
   #bar button { border: 0; background: none; color: var(--fg); padding: 4px 8px; border-radius: 4px; cursor: pointer; font: inherit; }
   #bar button:hover, #bar button.on { background: var(--hover); }
   #bar .sep { width: 1px; background: var(--line); margin: 2px 4px; }
@@ -108,6 +108,7 @@
   <button data-cmd="toggleSrc" id="srcBtn" title="Ctrl+E">Исходник</button>
   <button data-cmd="fit" title="Ctrl+0">Вписать</button>
   <button data-cmd="orientation" id="orientationBtn">Вертикально</button>
+  <button data-cmd="toggleBranches" id="branchesBtn">Свернуть ветки</button>
   <button data-cmd="toggleLists" id="listsBtn">Свернуть списки</button>
   <button data-cmd="undo" title="Ctrl+Z">↶</button>
   <button data-cmd="redo" title="Ctrl+Y">↷</button>

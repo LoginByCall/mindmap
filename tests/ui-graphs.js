@@ -203,6 +203,22 @@ const rightTree = (parent, ...children) => {
     alt('Down'); await pause();
     check(group('Near') !== group('Far') && near(direction(center(title('Upper')), center(title('Far'))), 90),
       'Alt+Down on a direct branch in an upper bush splits it toward the root');
+    const northLabel = 'Wide north heading '.repeat(5).trim(), southLabel = 'Wide south heading '.repeat(5).trim();
+    const cardinals = (eastNotes = '') => `# Cardinals <!-- markmap: radial -->\n\n- E <!-- markmap: bush: 0 -->\n${eastNotes}- W <!-- markmap: bush: 1 -->\n- ${northLabel} <!-- markmap: bush: 2 -->\n- ${southLabel} <!-- markmap: bush: 3 -->\n`;
+    await loadMd(cardinals(), null); await pause();
+    for (const [label, sign] of [[northLabel, -1], [southLabel, 1]]) {
+      const link = linkTo(label), gap = Math.abs(endOf(link).y - startOf(link).y);
+      const side = title('E').getBoundingClientRect(), vertical = title(label).getBoundingClientRect();
+      check(verticalEntry(label, sign) && gap > 0 && gap <= 40
+        && (sign < 0 ? vertical.bottom < side.top : vertical.top > side.bottom),
+        `wide ${sign < 0 ? 'north' : 'south'} bush stays close without overlapping the east bush`);
+    }
+    const eastNotes = Array.from({ length: 8 }, (_, i) => `  > - Note ${i + 1}\n`).join('');
+    await loadMd(cardinals(eastNotes), null); await pause();
+    const eastBox = node('E').querySelector('foreignObject').getBoundingClientRect();
+    check(title(northLabel).getBoundingClientRect().bottom < eastBox.top
+      && title(southLabel).getBoundingClientRect().top > eastBox.bottom,
+      'vertical bushes leave space for a tall side bush with notes');
     const wide = 'Detailed branch '.repeat(14).trim();
     await loadMd(`# Autofit\n\n- Parent\n  - ${wide}\n- Anchor\n`, null); await pause();
     const canvas = svg.getBoundingClientRect();
@@ -239,6 +255,23 @@ const rightTree = (parent, ...children) => {
     check(!title(wide) && sel?.text === 'Parent', 'collapse all transfers a hidden selection to its visible ancestor');
     context(svg); item('Развернуть всё').click(); await pause();
     check(title(wide)?.getBoundingClientRect().right <= canvas.right && sel?.text === 'Parent', 'expand all fits the map and keeps the selection');
+
+    await loadMd('# Alpha <!-- markmap: radial -->\n\n- Alpha branch\n  > - A list stays open\n  - Alpha detail\n    - Alpha leaf\n\n# Beta <!-- markmap: radial --> <!-- markmap: fold -->\n\n- Beta branch\n  - Beta leaf\n', null); await pause();
+    const branchesBtn = $('branchesBtn');
+    check(branchesBtn.getBoundingClientRect().right <= $('listsBtn').getBoundingClientRect().left
+      && !branchesBtn.disabled && branchesBtn.textContent === 'Свернуть ветки' && !title('Beta branch'),
+      'collapse branches is available to the left of lists on a partly folded forest');
+    clickTitle('Alpha leaf');
+    branchesBtn.click(); await pause();
+    check(title('Alpha branch') && title('Beta branch') && !title('Alpha detail') && !title('Beta leaf')
+      && sel?.text === 'Alpha branch' && branchesBtn.textContent === 'Развернуть ветки'
+      && node('Alpha branch').textContent.includes('A list stays open'),
+      'collapse shows only the first level at each root, including a previously folded root, without folding lists');
+    branchesBtn.click(); await pause();
+    check(title('Alpha leaf') && title('Beta leaf') && branchesBtn.textContent === 'Свернуть ветки',
+      'expand restores all depths in every graph');
+    await loadMd('# Shallow\n\n- Only the first level\n', null); await pause();
+    check(branchesBtn.disabled && title('Only the first level'), 'a shallow map has no deeper branches to fold');
     const step = (key, expected, label) => {
       press('Arrow' + key);
       check(sel?.text === expected, sel?.text === expected ? label : `${label}: expected ${expected}, got ${sel?.text}`);

@@ -247,6 +247,7 @@ async function draw(fit) {
   if (fit) await mm.fit();
   await highlight();
   updateListsBtn();
+  updateBranchesBtn();
 }
 function findD(n, d = mm.state.data) {
   if (d.payload.ref === n) return d;
@@ -472,9 +473,30 @@ function toggle(n) {
 }
 function foldAll(v) {
   return fitAfterFold(() => {
-    (function w(n, top) { if (!top && n.children.length) n.fold = v; n.children.forEach((c) => w(c)); })(root, true);
+    (function walk(n, depth) {
+      if (n.children.length) n.fold = v && depth > 0;
+      for (const c of n.children) walk(c, depth + 1);
+    })(root, isForest() ? -1 : 0);
     return commit();
   });
+}
+const branchesBtn = $('branchesBtn');
+function branchFoldAction() {
+  let canExpand = false;
+  for (const graph of isForest() ? root.children : [root]) {
+    if (graph.fold && graph.children.length) canExpand = true;
+    for (const branch of graph.children) {
+      if (!branch.children.length) continue;
+      if (!graph.fold && !branch.fold) return true;
+      canExpand = true;
+    }
+  }
+  return canExpand ? false : null;
+}
+function updateBranchesBtn() {
+  const action = branchFoldAction();
+  branchesBtn.disabled = action === null;
+  branchesBtn.textContent = action === false ? t('Развернуть ветки') : t('Свернуть ветки');
 }
 // нумеровать можно только пункты списка: заголовки и абзацы среди дочерних становятся пунктами
 function setOl(n) { if (n.ol) delete n.ol; else { n.ol = 1; n.children.forEach((c) => { c.kind = 'li'; }); } commit(); }
@@ -957,6 +979,7 @@ const cmds = {
   fit: () => mm.fit(),
   zoomIn: () => zoomBy(1.25), zoomOut: () => zoomBy(0.8),
   undo: undoFn, redo: redoFn,
+  toggleBranches: () => { const action = branchFoldAction(); if (action !== null) return foldAll(action); },
   toggleLists: () => { const { total, folded } = notesStats(); if (total) foldAllNotes(folded < total); },
 };
 document.querySelectorAll('#bar button, #help [data-cmd]').forEach((b) => { b.onclick = () => cmds[b.dataset.cmd](); });

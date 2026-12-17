@@ -1,5 +1,6 @@
 // Раскладываем готовые поддеревья Markmap, не поворачивая текст узлов.
 const RADIAL_GAP = 36;
+const VERTICAL_BUSH_GAP = 24;
 const FAN_HANDLE = RADIAL_GAP / 3;
 const RADIAL_DIRECTIONS = [[1, 0], [-1, 0], [0, -1], [0, 1]];
 const STEM = 16, INDENT = 32, VGAP = 10;
@@ -53,6 +54,7 @@ function layoutRays(d) {
   const directions = RADIAL_DIRECTIONS.slice(0, groups.length);
   const { rect: r, size } = d.state;
   const cx = r.x + r.width / 2, cy = r.y + size[1] / 2;
+  const sideBounds = [];
   groups.forEach((children, i) => {
     const ray = directions[i], [dx, dy] = ray;
     const fan = children.length > 1;
@@ -76,30 +78,45 @@ function layoutRays(d) {
         lane = span - min(sx, sy);
         span = lane - min(-sx, -sy) + RADIAL_GAP;
       }
-      return { child, nodes, x, y, min, lane };
+      return { child, nodes, x, y, b, min, lane };
     });
     const middle = fan ? (span - RADIAL_GAP) / 2 : 0;
     let front = Infinity;
     for (const { min } of branches) front = Math.min(front, min(dx, dy));
-    let dist = (fan ? 2 : 1) * RADIAL_GAP + Math.abs(dx) * r.width / 2 + Math.abs(dy) * size[1] / 2 - front;
-    // В секторе луча должны остаться и поддеревья, и точки разветвления перед ними.
-    for (const [ox, oy] of directions) {
-      const nx = dx - ox, ny = dy - oy;
-      if (!nx && !ny) continue;
-      const projection = dx * nx + dy * ny, across = sx * nx + sy * ny;
-      for (const { min, lane } of branches) {
-        const edge = fan ? Math.min(min(nx, ny), (front - FAN_HANDLE) * projection) : min(nx, ny);
-        dist = Math.max(dist, (RADIAL_GAP - edge - (lane - middle) * across) / projection);
+    const gap = dy ? VERTICAL_BUSH_GAP : RADIAL_GAP;
+    let dist = (fan ? 2 : 1) * gap + (dy ? size[1] : r.width) / 2 - front;
+    // Ширина вертикального куста влияет на отступ только там, где он может встретиться с боковым.
+    if (dy) for (const { b, x, y, lane } of branches) {
+      const tx = cx + lane - middle - x;
+      for (const side of sideBounds) {
+        const edge = (dy < 0 ? cy - side.y1 : side.y2 - cy) + gap;
+        if (b.x1 + tx < side.x2 + gap && b.x2 + tx > side.x1 - gap) {
+          const near = dy < 0 ? y - b.y2 : b.y1 - y;
+          dist = Math.max(dist, edge - near);
+        }
+        const entryX = x + tx;
+        if (fan && Math.min(cx, entryX) < side.x2 + gap && Math.max(cx, entryX) > side.x1 - gap) {
+          dist = Math.max(dist, edge - front + gap);
+        }
       }
     }
-    const junction = dist + front - RADIAL_GAP;
-    branches.forEach(({ child, nodes, x, y, lane }, j) => {
+    const junction = dist + front - gap;
+    const side = dx && emptyGraphBounds();
+    branches.forEach(({ child, nodes, x, y, b, lane }, j) => {
       const tx = cx + dx * dist + sx * (lane - middle) - x;
       const ty = cy + dy * dist + sy * (lane - middle) - y;
       for (const { state: { rect } } of nodes) { rect.x += tx; rect.y += ty; }
       child.state.ray = ray;
       if (fan) child.state.fan = { junction, entry: front, trunk: j === 0 };
+      if (side) {
+        includeGraphPoint(side, b.x1 + tx, b.y1 + ty);
+        includeGraphPoint(side, b.x2 + tx, b.y2 + ty);
+      }
     });
+    if (side) {
+      if (fan) includeGraphPoint(side, cx + dx * junction, cy);
+      sideBounds.push(side);
+    }
   });
 }
 
