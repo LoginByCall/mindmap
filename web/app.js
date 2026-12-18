@@ -8,6 +8,7 @@ tf.md.validateLink = (u) => !/^\s*(javascript|vbscript|data):/i.test(u) || /^\s*
 const html = (t) => (t.includes('\n') ? tf.md.render(t) : tf.md.renderInline(t)) || '&nbsp;';
 
 const $ = (id) => document.getElementById(id);
+const orcaEditor = window.mindMapOrca;
 // перевод: mindmap.py кладёт словарь web/lang/<язык>.json в window.I18N; ключ — русская строка, нет словаря — русский
 const T = window.I18N || {}, t = (s) => T[s] ?? s;
 // macOS: в подписях, справке и учебной карте ⌘ ⌥ ⇧ вместо Ctrl Alt Shift (keydown понимает и Ctrl, и ⌘)
@@ -142,7 +143,7 @@ const bridge = window.bridge = {
 };
 
 // ---------- отрисовка ----------
-const mm = new Markmap(svg, { duration: 250, color: (d) => d.payload?.color || defaultOptions.color(d) });
+const mm = new Markmap(svg, { duration: orcaEditor ? 0 : 250, color: (d) => d.payload?.color || defaultOptions.color(d) });
 mm.svg.on('dblclick.zoom', null);
 // масштаб в f раз вокруг точки окна (щипок тачпада приходит из GTK) или вокруг центра карты (клавиши)
 window.zoomBy = (f, x, y) => {
@@ -217,7 +218,7 @@ mm.transition = (sel) => {
 };
 mm.handleClick = (e, d) => {
   e.stopPropagation();   // кружок меняет свёртку, а не выделение — оно служит якорем
-  if (findD(d.payload.ref) !== d) return;
+  if (orcaEditor?.readOnly || findD(d.payload.ref) !== d) return;
   return fitAfterFold(async () => {
     await mm.toggleNode(d, e.ctrlKey || e.metaKey);
     (function sync(x) { x.payload.ref.fold = !!x.payload.fold; x.children?.forEach(sync); })(d);
@@ -305,7 +306,11 @@ async function fitAfterFold(change, target = root) {
 }
 
 // ---------- состояние и история ----------
-function setDirty(v) { dirty = v; setBase(); bridge.call('state', { dirty, name: file?.name || t('Без имени') }); }
+function setDirty(v) {
+  dirty = v; setBase();
+  if (orcaEditor) { if (v) orcaEditor.change(lastMd); }
+  else bridge.call('state', { dirty, name: file?.name || t('Без имени') });
+}
 function commit(render = true) {
   const md = mdtree.serialize(root);
   if (md === lastMd) return Promise.resolve();
@@ -606,10 +611,14 @@ async function followLink(href) {
     (function w(x) { if (!n && slug(plain(x.text)) === s) n = x; else x.children.forEach(w); })(root);
     if (!n) return;
     let p = parents.get(n), open = false;
-    for (; p; p = parents.get(p)) if (p.fold) { p.fold = false; open = true; }
+    for (; p; p = parents.get(p)) if (p.fold) {
+      if (orcaEditor?.readOnly) return;
+      p.fold = false; open = true;
+    }
     if (open) await commit();
     return go(n);
   }
+  if (orcaEditor) return orcaEditor.openLink(href);
   const r = await bridge.call('link', { href, base: file?.path || null });   // сайт — браузер, файл — файловый менеджер, карта — сюда
   if (r && await confirmDiscard()) loadFile(r);
 }
@@ -634,6 +643,7 @@ window.dropUris = (uris, n = sel || defaultDropTarget()) => {
 const defaultDropTarget = () => isForest() ? root.children[0] : root;
 document.addEventListener('dragover', (e) => { if (e.target !== src) e.preventDefault(); });
 document.addEventListener('drop', (e) => {
+  if (orcaEditor) { e.preventDefault(); return; }
   if (e.target === src) return;
   e.preventDefault();
   const uris = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain')).split(/\r?\n/)
@@ -648,13 +658,15 @@ const inNotes = (e) => (e.target.closest?.('.mm-para') ? 'note' : !!e.target.clo
 svg.addEventListener('click', (e) => {
   sel = nodeAt(e) || null;
   const a = e.target.closest?.('a[href]');
+  if (orcaEditor && sel && !a) svg.focus({ preventScroll: true });
   if (a) { e.preventDefault(); highlight(); followLink(a.getAttribute('href')); }
-  else if (sel && e.target.closest('[data-nt]')) toggleNotes(sel);
-  else if (sel && e.target.closest('[data-cb]')) toggleCheck(sel);
+  else if (!orcaEditor?.readOnly && sel && e.target.closest('[data-nt]')) toggleNotes(sel);
+  else if (!orcaEditor?.readOnly && sel && e.target.closest('[data-cb]')) toggleCheck(sel);
   else highlight();
 });
 // capture: markmap глушит всплытие dblclick на тексте узла (foreignObject)
 svg.addEventListener('dblclick', (e) => {
+  if (orcaEditor?.readOnly) return;
   if (performance.now() - helpClosed < 600) return;   // двойной клик мимо справки: первый закрыл её, второй — не правка
   const n = nodeAt(e);
   if (!n || e.target.closest('[data-nt], [data-cb], a') || editing?.box.contains(e.target)) return;   // в поле — выделение слова
@@ -662,6 +674,7 @@ svg.addEventListener('dblclick', (e) => {
 }, true);
 svg.addEventListener('contextmenu', (e) => {
   e.preventDefault();
+  if (orcaEditor?.readOnly) return;
   const n = nodeAt(e);
   if (!n) return showMenu(canvasMenu(), e);
   sel = n; highlight();
@@ -725,7 +738,7 @@ function bushDropAt(e) {
 }
 svg.addEventListener('mousedown', (e) => {
   noClick = false;
-  if (e.button !== 0 || editing || !e.target.closest('foreignObject') || e.target.closest('a, [data-nt], [data-cb]')) return;
+  if (orcaEditor?.readOnly || e.button !== 0 || editing || !e.target.closest('foreignObject') || e.target.closest('a, [data-nt], [data-cb]')) return;
   const n = nodeAt(e); if (!n || isTop(n)) return;   // за начальный узел двигается полотно
   e.stopPropagation();   // не отдавать d3-zoom: за ветку тащится ветка, а не полотно
   drag = { n, x: e.clientX, y: e.clientY };
@@ -787,6 +800,7 @@ document.addEventListener('mouseup', () => {
   if (!drag) return;
   const { n, ghost, to } = drag; endDrag();
   if (!ghost) return;
+  if (orcaEditor?.readOnly) return;
   noClick = true;   // отпускание после перетаскивания — не клик по узлу под курсором
   if (to && 'bush' in to) changeBush(n, to.bush);
   else if (to) moveTo(n, to);
@@ -898,9 +912,11 @@ const canvasMenu = () => [
   { t: t('Вписать в окно'), k: 'Ctrl+0', f: cmds.fit },
   { t: t('Развернуть всё'), f: () => foldAll(false) },
   { t: t('Свернуть всё'), f: () => foldAll(true) },
-  '-',
-  { t: src.classList.contains('hidden') ? t('Показать исходник') : t('Скрыть исходник'), k: 'Ctrl+E', f: cmds.toggleSrc },
-  { t: t('Экспорт в PDF…'), k: 'Ctrl+P', f: cmds.pdf },
+  ...(orcaEditor ? [] : [
+    '-',
+    { t: src.classList.contains('hidden') ? t('Показать исходник') : t('Скрыть исходник'), k: 'Ctrl+E', f: cmds.toggleSrc },
+    { t: t('Экспорт в PDF…'), k: 'Ctrl+P', f: cmds.pdf },
+  ]),
 ];
 function showMenu(items, e) {
   menu.replaceChildren(); menu.dataset.owner = '';
@@ -1009,19 +1025,25 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' || e.key === 'F1') { e.preventDefault(); toggleHelp(false); }
     return;
   }
-  if (e.key === 'F1') { e.preventDefault(); return toggleHelp(true); }
+  if (e.key === 'F1' && !orcaEditor) { e.preventDefault(); return toggleHelp(true); }
   if (e.key === 'Escape') { hideMenu(); endDrag(); }
   const c = e.ctrlKey || e.metaKey;
   const physical = { Equal: '=', NumpadAdd: '+', Minus: '-', NumpadSubtract: '-', NumpadEnter: 'Enter' }[e.code] || e.code.replace(/^(Key|Digit)/, '');
   const k = (/^[a-z]$/i.test(e.key) ? e.key : physical || e.key).toLowerCase();   // латинская раскладка — по букве; остальные — по физической клавише
+  if (orcaEditor && c && ['n', 'o', 's', 'p', 'q', 'e'].includes(k)) return;
   if (c) {
     const m = { n: cmds.new, o: cmds.open, s: e.shiftKey ? cmds.saveAs : cmds.save, p: cmds.pdf, q: cmds.quit, e: cmds.toggleSrc, 0: cmds.fit,
       '=': cmds.zoomIn, '+': cmds.zoomIn, '-': cmds.zoomOut }[k];
     if (m) { e.preventDefault(); m(); return; }
   }
   if (e.target === src || editing) return;   // в текстовых полях — штатное поведение
-  if (e.target === $('addGraphBtn') && !c && !e.altKey && ['Enter', ' '].includes(e.key)) return;
+  if (!c && !e.altKey && ['Enter', ' '].includes(e.key)
+    && (e.target === $('addGraphBtn') || (orcaEditor && e.target.closest?.('#bar button')))) return;
   const n = sel;
+  if (orcaEditor?.readOnly) {
+    if (n && !c && !e.altKey && !e.shiftKey && ARROWS[e.key]) { e.preventDefault(); goByArrow(n, ARROWS[e.key]); }
+    return;
+  }
   if (n && !c && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) {
     const r = findEl(n)?.getBoundingClientRect(); if (!r) return;
     e.preventDefault();
@@ -1138,6 +1160,7 @@ function goByArrow(n, arrow) {
 
 // ---------- старт ----------
 async function start() {
+  if (orcaEditor) return orcaEditor.start((md) => loadMd(md, null), () => endEdit(true));
   const init = await bridge.call('ready', { recent: recent.map((r) => r.path) });
   if (init?.recent) {   // недавних, которых больше нет на диске (перенесены, удалены), — в списке не остаётся
     const onDisk = new Set(init.recent);

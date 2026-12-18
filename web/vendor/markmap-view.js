@@ -1327,6 +1327,8 @@
     }
     transition(sel) {
       const { duration } = this.options;
+      // Isolated Orca frames can paint before D3 ticks, even for zero-duration transitions.
+      if (!duration) return Object.assign(sel.selectAll(function () { return [this]; }), { end: () => Promise.resolve() });
       return sel.transition().duration(duration);
     }
     /**

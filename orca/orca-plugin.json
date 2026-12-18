@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 2,
+  "id": "mind-map",
+  "name": "Mind Map",
+  "version": "0.1.0",
+  "description": "View and edit .mm.md mind maps in Orca.",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.312" },
+  "pluginApi": 1,
+  "execution": "sandboxed-ui",
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "map",
+        "title": "Mind Map",
+        "extensions": [".mm.md"],
+        "priority": "option",
+        "entry": "index.html",
+        "frame": "isolated"
+      }
+    ]
+  },
+  "capabilities": []
+}
